@@ -4,15 +4,22 @@ import type { ApiProxy, HostFrame, MuxFrame, RpcRequest, ServerRequest } from '.
 import { AbstractApiClient } from './api.ts'
 import { hostFrameSchema, muxFrameSchema } from '@deepseek-ai/dsh-host-apiproxy/api/events.schema'
 import { serverRequestSchema } from '@deepseek-ai/dsh-host-apiproxy/api/rpc.schema'
-import { HOST_EVENTS_PATH, MUX_EVENTS_PATH } from '../api-path.ts'
+import { apiPath } from '../api-path.ts'
 
 type SocketItem<F> = { kind: 'frame'; envelope: RpcRequest<F> } | { kind: 'end' }
 type Parser<F> = { parse(value: unknown): F }
 
 /** Browser platform subclass: unary/respond use fetch; mux/host use downlink-only WebSockets. */
 export class WebApiClient extends AbstractApiClient {
+  /** @param basePath - Validated serving path from the boot manifest. */
+  constructor(private readonly basePath = '') {
+    super()
+  }
+
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
-    return globalThis.fetch(input, init)
+    const url = new URL(input)
+    url.pathname = `${this.basePath}${url.pathname}`
+    return globalThis.fetch(url, init)
   }
 
   protected override openMux(
@@ -20,7 +27,7 @@ export class WebApiClient extends AbstractApiClient {
     signal: AbortSignal,
     onOpen?: () => void,
   ): AsyncIterable<RpcRequest<MuxFrame>> {
-    return this.readWebSocket(MUX_EVENTS_PATH, signal, muxFrameSchema, onOpen)
+    return this.readWebSocket(`${apiPath(this.basePath)}/events.mux`, signal, muxFrameSchema, onOpen)
   }
 
   protected override openHost(
@@ -28,7 +35,7 @@ export class WebApiClient extends AbstractApiClient {
     signal: AbortSignal,
     onOpen?: () => void,
   ): AsyncIterable<RpcRequest<HostFrame>> {
-    return this.readWebSocket(HOST_EVENTS_PATH, signal, hostFrameSchema, onOpen)
+    return this.readWebSocket(`${apiPath(this.basePath)}/events.host`, signal, hostFrameSchema, onOpen)
   }
 
   private async *readWebSocket<F extends MuxFrame | HostFrame>(

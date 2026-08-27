@@ -7,6 +7,15 @@
 /** Route prefix owning every api request (`/api` and `/api/<anything>`). */
 export const API_PATH = '/api'
 
+/**
+ * Resolve the API prefix beneath an already-validated serving base path.
+ * @param basePath - Empty or slash-prefixed serving path without a trailing slash.
+ * @returns The resolved API prefix.
+ */
+export function apiPath(basePath: string): string {
+  return `${basePath}${API_PATH}`
+}
+
 /** Browser mux-frame WebSocket pathname. */
 export const MUX_EVENTS_PATH = `${API_PATH}/events.mux`
 

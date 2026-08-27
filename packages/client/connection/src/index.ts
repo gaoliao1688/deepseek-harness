@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 // Activates the webServer Context merge used below.
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { toFetchHandler } from '@deepseek-ai/dsh-host-apiproxy'
-import { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
+import { apiPath, API_PATH } from './api-path.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { HostConnectionService } from './rpc-host.ts'
@@ -21,7 +21,7 @@ export type {
 } from './rpc.ts'
 export { HostConnectionService } from './rpc-host.ts'
 
-export { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
+export { apiPath, API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'client-connection'
@@ -136,31 +136,40 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   if (ctx.get('apiProxy') !== undefined) assertImageBodyCapacity(ctx, maxRequestBodyBytes)
   const connection = new HostConnectionService(ctx, trustedHosts)
-  const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
+  const resolvedApiPath = apiPath(ctx.webServer.basePath)
+  const muxEventsPath = `${resolvedApiPath}/events.mux`
+  const hostEventsPath = `${resolvedApiPath}/events.host`
+  const sharedFetchHandler = connection.createSharedFetchHandler(API_PATH, {
     async fetch(request) {
-      const pathname = new URL(request.url).pathname
-      const method = pathname.startsWith(`${API_PATH}/`)
-        ? pathname.slice(API_PATH.length + 1)
+      const apiProxy = ctx.get('apiProxy')
+      if (apiProxy === undefined) return new Response('not found', { status: 404 })
+      return toFetchHandler(apiProxy).fetch(request)
+    },
+  })
+  const fetchHandler = {
+    async fetch(request: Request): Promise<Response> {
+      const url = new URL(request.url)
+      const method = url.pathname.startsWith(`${resolvedApiPath}/`)
+        ? url.pathname.slice(resolvedApiPath.length + 1)
         : undefined
       if (method !== undefined
         && PRIVILEGED_METHODS.has(method)
         && !isTrustedApiRequest(request, [])) {
         return new Response('forbidden', { status: 403 })
       }
-      if (request.method === 'GET' && (pathname === MUX_EVENTS_PATH || pathname === HOST_EVENTS_PATH)) {
+      if (request.method === 'GET' && (url.pathname === muxEventsPath || url.pathname === hostEventsPath)) {
         return new Response('upgrade required', {
           status: 426,
           headers: { connection: 'Upgrade', upgrade: 'websocket' },
         })
       }
-      const apiProxy = ctx.get('apiProxy')
-      if (apiProxy === undefined) return new Response('not found', { status: 404 })
-      return toFetchHandler(apiProxy).fetch(request)
+      url.pathname = `${API_PATH}${url.pathname.slice(resolvedApiPath.length)}`
+      return sharedFetchHandler.fetch(new Request(url, request))
     },
-  })
+  }
   const route: WebRoute = {
     kind: 'prefix',
-    path: API_PATH,
+    path: resolvedApiPath,
     handler: async (req, res) => {
       if (!isTrustedApiRequest(req, trustedHosts)) {
         res.writeHead(403)
@@ -170,7 +179,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       await bridge(req, res, fetchHandler, maxRequestBodyBytes)
     },
   }
-  ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
+  ctx.effect(() => ctx.webServer.register(route), `client-connection: ${resolvedApiPath} route`)
   ctx.inject(['apiProxy'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
     const downlinks = new WebSocketDownlinks(apiCtx.apiProxy)
@@ -190,7 +199,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       }), `client-connection: ${path} WebSocket`)
     }
     apiCtx.effect(() => () => downlinks.close(), 'client-connection: WebSocket downlinks')
-    registerDownlink(MUX_EVENTS_PATH, (req, socket, head) => { downlinks.handleMux(req, socket, head) })
-    registerDownlink(HOST_EVENTS_PATH, (req, socket, head) => { downlinks.handleHost(req, socket, head) })
+    registerDownlink(muxEventsPath, (req, socket, head) => { downlinks.handleMux(req, socket, head) })
+    registerDownlink(hostEventsPath, (req, socket, head) => { downlinks.handleHost(req, socket, head) })
   })
 }

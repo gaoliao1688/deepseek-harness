@@ -4,7 +4,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apply, type ConnectionHandle } from '../src/client/index.ts'
+import { apply, inject, type ConnectionHandle, type ClientTransportHooks } from '../src/client/index.ts'
 import type { RpcMessage } from '../src/client/api.ts'
 import { RpcId } from '../src/client/api.ts'
 import { FixtureApiClient } from '../src/client/fixture.ts'
@@ -54,9 +54,10 @@ afterEach(() => {
   else globalThis.WebSocket = originalWebSocket
 })
 
-async function mount(): Promise<ConnectionHandle> {
+async function mount(basePath = ''): Promise<ConnectionHandle> {
   const ctx = new Context()
-  await ctx.plugin({ apply, inject: [] })
+  ctx.provide('modules', { manifest: { basePath } } as never)
+  await ctx.plugin({ apply, inject: [...inject] })
   const handle = ctx.get('connection') as ConnectionHandle | undefined
   if (handle === undefined) throw new Error('ctx.connection not provided')
   return handle
@@ -192,6 +193,64 @@ describe('connection client apply', () => {
     }
     expect(seen.some(u => u.includes('/api/host.describe'))).toBe(true)
     expect(seen.some(u => u.includes('/api/respond'))).toBe(true)
+  })
+
+  it('prefixes unary, respond, generic RPC, and WebSocket transports from the boot manifest', async () => {
+    ;(globalThis as Win).location = {
+      hostname: 'harness.example', search: '', origin: 'https://harness.example',
+    }
+    ;(globalThis as WebSocketGlobal).WebSocket = FakeWebSocket as unknown as typeof WebSocket
+    const handle = await mount('/ds')
+    const original = globalThis.fetch
+    const seen: string[] = []
+    globalThis.fetch = async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      seen.push(url)
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as { rpcId?: string } : {}
+      return Response.json({
+        type: 'server-response', rpcId: body.rpcId ?? 'unused', result: { ok: true, value: {} },
+      })
+    }
+    const abort = new AbortController()
+    const pending = handle.api.events.mux({}, abort.signal)[Symbol.asyncIterator]().next()
+    try {
+      await (handle.api as WebApiClient).host.describe({}).catch(() => undefined)
+      await handle.api.respond({
+        type: 'client-response', rpcId: RpcId('prefixed-response'), result: { ok: true, value: {} },
+      }).catch(() => undefined)
+      await handle.rpc.call('/api', 'goals/create', {}).catch(() => undefined)
+      await vi.waitFor(() => { expect(sockets[0]?.url).toBe('wss://harness.example/ds/api/events.mux') })
+    } finally {
+      abort.abort()
+      await pending
+      globalThis.fetch = original
+    }
+    expect(seen).toEqual(expect.arrayContaining([
+      'https://harness.example/ds/api/host.describe',
+      'https://harness.example/ds/api/respond',
+      'https://harness.example/ds/api/goals/create',
+    ]))
+  })
+
+  it('leaves an explicit transport override in full control of its carrier URLs', async () => {
+    ;(globalThis as Win).location = { hostname: 'localhost', search: '', origin: 'https://localhost' }
+    const fetch = vi.fn(async (input: URL, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { rpcId: string }
+      return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value: null } })
+    })
+    const api = new FixtureApiClient()
+    ;(globalThis as { __DSH_TRANSPORT__?: ClientTransportHooks }).__DSH_TRANSPORT__ = {
+      createApiClient: () => api,
+      fetch,
+    }
+    try {
+      const handle = await mount('/ds')
+      expect(handle.api).toBe(api)
+      await handle.rpc.call('/api', 'goals/create', {})
+      expect(fetch.mock.calls[0]?.[0]).toEqual(new URL('https://localhost/api/goals/create'))
+    } finally {
+      delete (globalThis as { __DSH_TRANSPORT__?: ClientTransportHooks }).__DSH_TRANSPORT__
+    }
   })
 
   it('opens one WebSocket per downlink, parses frames, and aborts both without using fetch', async () => {

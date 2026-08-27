@@ -17,7 +17,8 @@ import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
-): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
+  basePath = '',
+): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port' | 'basePath' | 'path'> {
   return {
     register(route) {
       if (routes.some(candidate => candidate.kind === route.kind && candidate.path === route.path)) {
@@ -32,6 +33,8 @@ function fakeHttpServer(
     },
     tapIndex: () => () => {},
     port: 0,
+    basePath,
+    path: pathname => `${basePath}${pathname}`,
   }
 }
 
@@ -75,7 +78,7 @@ function fakeResponse(): { response: ServerResponse; state: { status?: number; b
   return { response, state }
 }
 
-async function mounted(config?: { trustedHosts?: string[] }): Promise<{
+async function mounted(config?: { trustedHosts?: string[] }, basePath = ''): Promise<{
   routes: WebRoute[]
   upgrades: WebUpgradeRoute[]
   dispose: () => Promise<void>
@@ -83,7 +86,7 @@ async function mounted(config?: { trustedHosts?: string[] }): Promise<{
   const ctx = new Context()
   const routes: WebRoute[] = []
   const upgrades: WebUpgradeRoute[] = []
-  ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+  ctx.provide('webServer', fakeHttpServer(routes, upgrades, basePath) as WebServer)
   ctx.provide('apiProxy', {} as unknown as ApiProxy)
   const fiber = ctx.plugin({ inject: [...inject], apply }, config)
   await fiber.await()
@@ -129,6 +132,16 @@ describe('connection node half', () => {
     await dispose()
     expect(routes).toHaveLength(0)
     expect(upgrades).toHaveLength(0)
+  })
+
+  it('registers HTTP and WebSocket transports under the serving base path', async () => {
+    const { routes, upgrades, dispose } = await mounted(undefined, '/ds')
+    expect(routes.map(route => route.path)).toEqual(['/ds/api'])
+    expect(upgrades.map(route => route.path)).toEqual([
+      '/ds/api/events.mux',
+      '/ds/api/events.host',
+    ])
+    await dispose()
   })
 
   it('requires WebSocket upgrade for network GETs to either event path', async () => {
@@ -340,6 +353,51 @@ describe('connection node half', () => {
     await route.handler(fakePost({ host: 'harness.example' }, '/api/goals/create', request), loopbackOnly.response)
     expect(loopbackOnly.state.status).toBe(403)
     await removeLoopback()
+    await fiber.dispose()
+  })
+
+  it('dispatches a prefixed shared RPC endpoint relative to the resolved API prefix', async () => {
+    const ctx = new Context()
+    const routes: WebRoute[] = []
+    ctx.provide('webServer', fakeHttpServer(routes, [], '/ds') as WebServer)
+    ctx.provide('apiProxy', {} as unknown as ApiProxy)
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: ['k3s.broad100.cn'] })
+    await fiber.await()
+    const calls: unknown[] = []
+    const remove = (ctx.get('connection') as HostConnectionHandle).rpc.intercept(
+      '/api',
+      endpoint => endpoint === 'goals/create',
+      async (endpoint, payload) => {
+        calls.push({ endpoint, payload })
+        return { ok: true, value: { accepted: true } }
+      },
+      { authority: 'trusted-host' },
+    )
+    const route = routes.find(candidate => candidate.path === '/ds/api')!
+    const request: ClientRequest = {
+      type: 'client-request', rpcId: RpcId('rpc-prefixed'), method: 'goals/create', payload: { args: {} },
+    }
+
+    const accepted = fakeResponse()
+    await route.handler(fakePost({
+      host: 'k3s.broad100.cn', origin: 'https://k3s.broad100.cn', 'sec-fetch-site': 'same-origin',
+    }, '/ds/api/goals/create', request), accepted.response)
+    expect(calls).toEqual([{ endpoint: 'goals/create', payload: { args: {} } }])
+
+    const crossSite = fakeResponse()
+    await route.handler(fakePost({
+      host: 'k3s.broad100.cn', origin: 'https://other.example', 'sec-fetch-site': 'cross-site',
+    }, '/ds/api/goals/create', request), crossSite.response)
+    expect(crossSite.state.status).toBe(403)
+
+    const privileged = fakeResponse()
+    await route.handler(fakeRequest({
+      host: 'k3s.broad100.cn', origin: 'https://k3s.broad100.cn', 'sec-fetch-site': 'same-origin',
+    }, '/ds/api/settings.describe'), privileged.response)
+    expect(privileged.state.status).toBe(403)
+
+    expect(routes.some(candidate => candidate.path === '/api')).toBe(false)
+    await remove()
     await fiber.dispose()
   })
 

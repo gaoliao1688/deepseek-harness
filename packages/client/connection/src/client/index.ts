@@ -4,6 +4,7 @@
  * controller with its sinks.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type { HostDescription, IApiClient } from './api.ts'
 import { ConnectionController, type ConnectionConfig, type ConnectionSinks, type ConnectionState } from './connection.ts'
 import { FixtureApiClient } from './fixture.ts'
@@ -50,8 +51,8 @@ export interface HostDescriptionSource {
   subscribe(listener: () => void): () => void
 }
 
-/** Required services (none — this is the wire root). */
-export const inject: string[] = []
+/** Required services. */
+export const inject = ['modules']
 
 /**
  * Carrier override installed on the page global before plugin boot. The served
@@ -111,8 +112,11 @@ export function apply(ctx: Context): void {
   const fixture = pageLocation !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureClient = fixture ? new FixtureApiClient() : undefined
   const transport = (globalThis as ClientTransportGlobal).__DSH_TRANSPORT__
-  const api: IApiClient = fixtureClient ?? transport?.createApiClient() ?? new WebApiClient()
-  const rpc = fixtureClient?.rpc ?? createWebConnectionRpc(transport?.fetch)
+  const basePath = ctx.modules.manifest.basePath
+  const api: IApiClient = fixtureClient ?? transport?.createApiClient() ?? new WebApiClient(basePath)
+  const rpc = fixtureClient?.rpc ?? (transport === undefined
+    ? createWebConnectionRpc(undefined, basePath)
+    : createWebConnectionRpc(transport.fetch))
   let started = false
   let description: HostDescription | undefined
   const descriptionListeners = new Set<() => void>()
