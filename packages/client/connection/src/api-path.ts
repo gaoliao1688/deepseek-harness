@@ -16,6 +16,19 @@ export function apiPath(basePath: string): string {
   return `${basePath}${API_PATH}`
 }
 
+/**
+ * Rebase a physical request pathname onto its logical channel prefix.
+ * @param request - Request whose headers, body, and signal remain unchanged.
+ * @param physicalPath - Registered serving prefix present in the request URL.
+ * @param logicalPath - Channel prefix consumed by the logical handler.
+ * @returns A request carrying the logical pathname and original request metadata.
+ */
+export function rebaseRequestPath(request: Request, physicalPath: string, logicalPath: string): Request {
+  const url = new URL(request.url)
+  url.pathname = `${logicalPath}${url.pathname.slice(physicalPath.length)}`
+  return new Request(url, request)
+}
+
 /** Browser mux-frame WebSocket pathname. */
 export const MUX_EVENTS_PATH = `${API_PATH}/events.mux`
 

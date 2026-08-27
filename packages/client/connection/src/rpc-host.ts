@@ -13,7 +13,7 @@ import {
 } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { bridge, type FetchHandler } from './http-bridge.ts'
 import { isTrustedApiRequest } from './api-request-trust.ts'
-import { API_PATH } from './api-path.ts'
+import { API_PATH, rebaseRequestPath } from './api-path.ts'
 import type {
   ConnectionRpcEndpointMatcher,
   ConnectionRpcHandler,
@@ -96,16 +96,19 @@ export class HostConnectionService extends Service implements HostConnectionHand
     assertChannel(channel)
     const trustedHosts = options.authority === 'loopback' ? [] : this.trustedHosts
     const fetchHandler = rpcFetchHandler(channel, handler)
+    const physicalChannel = owner.webServer.path(channel)
     const route: WebRoute = {
       kind: 'prefix',
-      path: channel,
+      path: physicalChannel,
       handler: async (req, res) => {
         if (!isTrustedApiRequest(req, trustedHosts)) {
           res.writeHead(403)
           res.end('forbidden')
           return
         }
-        await bridge(req, res, fetchHandler)
+        await bridge(req, res, {
+          fetch: request => fetchHandler.fetch(rebaseRequestPath(request, physicalChannel, channel)),
+        })
       },
     }
     return owner.effect(

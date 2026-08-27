@@ -278,6 +278,35 @@ describe('connection node half', () => {
     expect(routes).toHaveLength(0)
   })
 
+  it('registers a generic RPC channel under the serving base path while preserving its logical endpoint', async () => {
+    const ctx = new Context()
+    const routes: WebRoute[] = []
+    ctx.provide('webServer', fakeHttpServer(routes, [], '/ds') as WebServer)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const calls: unknown[] = []
+    const remove = (ctx.get('connection') as HostConnectionHandle).rpc.handle(
+      '/rpc',
+      async (endpoint, payload) => {
+        calls.push({ endpoint, payload })
+        return { ok: true, value: { accepted: true } }
+      },
+      { authority: 'trusted-host' },
+    )
+    expect(routes.map(candidate => candidate.path)).toEqual(['/ds/api', '/ds/rpc'])
+    expect(routes.some(candidate => candidate.path === '/rpc')).toBe(false)
+    const route = routes.find(candidate => candidate.path === '/ds/rpc')!
+    const request: ClientRequest = {
+      type: 'client-request', rpcId: RpcId('rpc-prefixed-channel'), method: 'goals/create', payload: { args: {} },
+    }
+    const result = fakeResponse()
+    await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/ds/rpc/goals/create', request), result.response)
+    expect(result.state.status).toBe(200)
+    expect(calls).toEqual([{ endpoint: 'goals/create', payload: { args: {} } }])
+    await remove()
+    await fiber.dispose()
+  })
+
   it('dispatches claimed /api endpoints before the API Proxy fallback and withdraws the claim', async () => {
     const ctx = new Context()
     const routes: WebRoute[] = []

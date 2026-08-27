@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 // Activates the webServer Context merge used below.
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { toFetchHandler } from '@deepseek-ai/dsh-host-apiproxy'
-import { apiPath, API_PATH } from './api-path.ts'
+import { apiPath, API_PATH, rebaseRequestPath } from './api-path.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { HostConnectionService } from './rpc-host.ts'
@@ -163,8 +163,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
           headers: { connection: 'Upgrade', upgrade: 'websocket' },
         })
       }
-      url.pathname = `${API_PATH}${url.pathname.slice(resolvedApiPath.length)}`
-      return sharedFetchHandler.fetch(new Request(url, request))
+      return sharedFetchHandler.fetch(rebaseRequestPath(request, resolvedApiPath, API_PATH))
     },
   }
   const route: WebRoute = {
