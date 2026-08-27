@@ -103,10 +103,12 @@ export class WebServer extends Service {
   private fallback: WebRoute['handler'] | undefined
   private server!: Server
   private listenedPort!: number
+  private readonly servingBasePath: string
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'webServer')
     assertWebBasePath(config.basePath)
+    this.servingBasePath = config.basePath
   }
 
   /** The listening port (the OS-assigned value when config.port is 0). */
@@ -121,7 +123,7 @@ export class WebServer extends Service {
 
   /** The explicit URL path prefix under which the composed service is served. */
   get basePath(): string {
-    return this.config.basePath
+    return this.servingBasePath
   }
 
   /**

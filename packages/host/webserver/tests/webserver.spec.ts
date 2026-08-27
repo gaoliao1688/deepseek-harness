@@ -16,6 +16,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import HttpServer, { assertWebBasePath, renderIndexInjections } from '../src/index.ts'
+import type { Config } from '../src/index.ts'
 
 let root: string | undefined
 let context: Context | undefined
@@ -87,6 +88,19 @@ async function upgrade(port: number, path: string): Promise<ReturnType<typeof co
 }
 
 describe('real Loader composition', () => {
+  it('retains the validated base path when the caller mutates its config object', () => {
+    context = new Context()
+    const config: Config = { host: '127.0.0.1', port: 0, basePath: '/ds' }
+    const server = new HttpServer(context, config)
+    config.basePath = '/other'
+    expect(server.basePath).toBe('/ds')
+    expect(server.path('/api')).toBe('/ds/api')
+  })
+
+  it('rejects an invalid base path through real Loader composition', async () => {
+    await expect(loadComposition(0, '/ds/')).rejects.toThrow(/webserver: basePath/)
+  })
+
   it.each([
     { configured: '', expectedPath: '/api' },
     { configured: '/ds', expectedPath: '/ds/api' },
