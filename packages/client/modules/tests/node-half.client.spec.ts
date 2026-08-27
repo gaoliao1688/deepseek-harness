@@ -223,40 +223,59 @@ describe('client bundle activation', () => {
     expect(String(thrown)).not.toContain('pnpm run build')
   })
 
-  it('serves the source map beside a registered client bundle', async () => {
+  it('serves a registered bundle and source map only under the configured prefix', async () => {
     const packageName = '@fixture/source-map'
     const clientPath = writePackage(packageName)
     mkdirSync(dirname(clientPath), { recursive: true })
-    writeFileSync(clientPath, 'module.exports = {}\n')
+    const bundle = 'module.exports = {}\n'
+    writeFileSync(clientPath, bundle)
     const map = '{"version":3,"sources":["src/client/index.tsx"]}\n'
     writeFileSync(`${clientPath}.map`, map)
-    const { route } = constructWithRoute([packageName])
-    let status = 0
-    let headers: Record<string, string> | undefined
-    let body = ''
-    const response = {
-      writeHead(nextStatus: number, nextHeaders?: Record<string, string>) {
-        status = nextStatus
-        headers = nextHeaders
-        return response
-      },
-      end(chunk?: Uint8Array) {
-        body = chunk === undefined ? '' : Buffer.from(chunk).toString('utf8')
-        return response
-      },
-    } as unknown as ServerResponse
+    const { route } = constructWithRoute([packageName], '/ds')
+    const request = async (url: string): Promise<{
+      status: number
+      headers: Record<string, string> | undefined
+      body: string
+    }> => {
+      let status = 0
+      let headers: Record<string, string> | undefined
+      let body = ''
+      const response = {
+        writeHead(nextStatus: number, nextHeaders?: Record<string, string>) {
+          status = nextStatus
+          headers = nextHeaders
+          return response
+        },
+        end(chunk?: Uint8Array) {
+          body = chunk === undefined ? '' : Buffer.from(chunk).toString('utf8')
+          return response
+        },
+      } as unknown as ServerResponse
+      await route.handler({ method: 'GET', url } as IncomingMessage, response)
+      return { status, headers, body }
+    }
 
-    await route.handler({
-      method: 'GET',
-      url: `/plugins/${packageName}/client.js.map`,
-    } as IncomingMessage, response)
-
-    expect(status).toBe(200)
-    expect(headers).toEqual({
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-cache',
+    await expect(request(`/ds/plugins/${packageName}/client.js?rev=fixture`)).resolves.toEqual({
+      status: 200,
+      headers: {
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+      body: bundle,
     })
-    expect(body).toBe(map)
+    await expect(request(`/ds/plugins/${packageName}/client.js.map`)).resolves.toEqual({
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+      body: map,
+    })
+    await expect(request(`/plugins/${packageName}/client.js`)).resolves.toEqual({
+      status: 404,
+      headers: undefined,
+      body: '',
+    })
   })
 })
 

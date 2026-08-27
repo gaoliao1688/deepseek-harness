@@ -373,7 +373,7 @@ export class ClientModuleRegistry extends Service {
     if (record === undefined) return undefined
     const rev = shortHash(readFileSync(record.meta.clientPath))
     if (rev === record.entry.rev) return rev
-    record.entry = graphRow(id, rev, record.meta, this.ctx.webServer.path(`/plugins/${id}/client.js?rev=${rev}`))
+    record.entry = graphRow(id, rev, record.meta, `${this.ctx.webServer.path(`/plugins/${id}/client.js`)}?rev=${rev}`)
     this.composed = this.compose()
     for (const notify of this.rebuildListeners) {
       // Containment: rebuilt() runs inside the HMR watch callback — a
@@ -496,7 +496,7 @@ export class ClientModuleRegistry extends Service {
     // its rev) untouched; only rebuilt() re-reads the bundle.
     const rev = this.initialBundleRevision(entryName, meta.clientPath)
     this.table.set(entryName, {
-      entry: graphRow(entryName, rev, meta, this.ctx.webServer.path(`/plugins/${entryName}/client.js?rev=${rev}`)),
+      entry: graphRow(entryName, rev, meta, `${this.ctx.webServer.path(`/plugins/${entryName}/client.js`)}?rev=${rev}`),
       meta,
     })
     return true
