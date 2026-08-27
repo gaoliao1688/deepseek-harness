@@ -1,8 +1,9 @@
 /**
  * @deepseek-ai/dsh-host-frontend-static — SPA dist server over the webserver
- * fallback seat: serves the built frontend directory with explicit index
- * entry points. A readable index renders at the dist root and configured index
- * path; missing paths return 404, traversal outside the dist root is 403,
+ * static routes: an empty base path uses the fallback seat, while a non-empty
+ * base path owns only exact redirect and prefix routes. A readable index
+ * renders at the dist root and configured index path; missing paths return
+ * 404, traversal outside the dist root is 403,
  * unknown extensions ship as octet-stream, and non-GET/HEAD is 405. Every
  * index response runs through the webserver's index render (structured
  * injection rows, then raw taps). The dist location is workspace knowledge of
@@ -11,12 +12,12 @@
  * @module @deepseek-ai/dsh-host-frontend-static
  */
 
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import { assertWebBasePath } from '@deepseek-ai/dsh-host-webserver'
 
 /** Stable Cordis plugin name. */
 export const name = 'frontend-static'
@@ -24,14 +25,17 @@ export const name = 'frontend-static'
 /** Service required before the fallback seat can be claimed. */
 export const inject = ['webServer']
 
-/** Plugin config: the dist anchor. */
+/** Plugin config: the dist anchor and serving path. */
 export interface Config {
   /** Absolute path of index.html inside the dist root. */
   distIndex: string
+  /** URL path prefix shared with the webserver. */
+  basePath: string
 }
 
 export const Config: z<Config> = z.object({
   distIndex: z.string().required(),
+  basePath: z.string().default(''),
 })
 
 const HTML_MIME = 'text/html; charset=utf-8'
@@ -100,22 +104,57 @@ export async function serveStatic(
  * Claim the webserver fallback seat and serve the dist.
  * @param ctx - plugin context carrying the webServer service.
  * @param config - validated {@link Config}.
+ * @throws When the configured base path is invalid or differs from the webserver.
  */
 export function apply(ctx: Context, config: Config): void {
   const distIndex = config.distIndex
+  const basePath = config.basePath
+  assertWebBasePath(basePath)
+  if (basePath !== ctx.webServer.basePath) {
+    throw new Error(`frontend-static: basePath ${JSON.stringify(basePath)} does not match webserver basePath ${JSON.stringify(ctx.webServer.basePath)}`)
+  }
   const distRoot = dirname(distIndex)
   const renderIndex = async (): Promise<string> =>
     ctx.webServer.renderIndex(await readFile(distIndex, 'utf8'))
-  ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
-    // Non-GET/HEAD without a matching named route is 405 (fallback-only
-    // semantics: named routes own their method handling).
+  const serve = async (req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> => {
+    // The static owner rejects methods that cannot read a file.
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405)
       res.end()
       return
     }
-    /* v8 ignore next -- node:http always sets url on server requests */
-    const rawPath = new URL(req.url ?? '/', 'http://x').pathname
-    await serveStatic(decodeURIComponent(rawPath), res, distRoot, distIndex, renderIndex)
-  }), 'frontend-static: fallback seat')
+    await serveStatic(decodeURIComponent(pathname), res, distRoot, distIndex, renderIndex)
+  }
+  if (basePath === '') {
+    ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname
+      await serve(req, res, pathname)
+    }), 'frontend-static: fallback seat')
+    return
+  }
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: basePath,
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405)
+        res.end()
+        return
+      }
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const url = new URL(req.url ?? '/', 'http://x')
+      res.writeHead(308, { location: `${basePath}/${url.search}` })
+      res.end()
+    },
+  }), 'frontend-static: base redirect')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: basePath,
+    handler: async (req, res) => {
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname.slice(basePath.length)
+      await serve(req, res, pathname)
+    },
+  }), 'frontend-static: scoped static route')
 }

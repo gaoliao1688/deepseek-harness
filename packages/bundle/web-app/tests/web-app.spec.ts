@@ -68,19 +68,29 @@ function stageDist(): string {
   return index
 }
 
-/** A fake webServer capturing the fallback seat and index taps. */
-function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): { server: WebServer; seat: () => unknown } {
+/** A fake webServer capturing static route registrations. */
+function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1', basePath = ''): {
+  server: WebServer
+  registrations: () => Array<{ kind: string; path: string }>
+  seat: () => unknown
+} {
   let fallback: unknown
+  const routes: Array<{ kind: string; path: string }> = []
   const server = {
     host,
     port: 4567,
+    basePath,
     registerFallback: (handler: unknown) => {
       fallback = handler
       return () => { fallback = undefined }
     },
+    register: (route: { kind: string; path: string }) => {
+      routes.push(route)
+      return () => { routes.splice(routes.indexOf(route), 1) }
+    },
     renderIndex: (html: string) => html,
   } as unknown as WebServer
-  return { server, seat: () => fallback }
+  return { server, registrations: () => routes, seat: () => fallback }
 }
 
 /** A fake Loader whose settlement the test controls (the URL line waits on it). */
@@ -103,7 +113,7 @@ describe('web-app runtime glue', () => {
       { source: 'process', values: { VSCODE_IPC_HOOK_CLI: '/tmp/local-vscode-ipc' } },
       { source: 'project-env', path: '/work/.env', values: { SSH_CONNECTION: 'stale-project-value' } },
     ]))
-    const { server, seat } = fakeHttpServer('0.0.0.0')
+    const { server, registrations } = fakeHttpServer('0.0.0.0', '/ds')
     ctx.provide('webServer', server)
     const contributions: BashContribution[] = []
     ctx.provide('shellEnv', {
@@ -122,7 +132,10 @@ describe('web-app runtime glue', () => {
     // Settle the injected registrations.
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    expect(seat()).toBeDefined() // frontend-static claimed the fallback
+    expect(registrations()).toMatchObject([
+      { kind: 'exact', path: '/ds' },
+      { kind: 'prefix', path: '/ds' },
+    ])
     expect(ctx.get('webRuntime')).toEqual({
       basePath: '/ds',
       lanAddresses: ['192.168.1.5'],

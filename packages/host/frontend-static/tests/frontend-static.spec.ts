@@ -28,7 +28,7 @@ afterEach(async () => {
 })
 
 /** Write a dist fixture and a two-row cordis.yml, then boot it through the real Loader. */
-async function loadComposition(): Promise<Context> {
+async function loadComposition(basePath = '', staticBasePath = basePath): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-frontend-static-'))
   const dist = join(root, 'dist')
   await mkdir(dist)
@@ -44,10 +44,12 @@ async function loadComposition(): Promise<Context> {
     '  config:',
     "    host: '127.0.0.1'",
     '    port: 0',
+    ...(basePath === '' ? [] : [`    basePath: '${basePath}'`]),
     '- id: frontend',
     "  name: '@deepseek-ai/dsh-host-frontend-static'",
     '  config:',
     `    distIndex: '${distIndex}'`,
+    ...(staticBasePath === '' ? [] : [`    basePath: '${staticBasePath}'`]),
     '',
   ].join('\n'))
 
@@ -75,12 +77,17 @@ async function loadComposition(): Promise<Context> {
 }
 
 /** GET (by default) one path against the running server; returns status, content-type, and a body prefix. */
-async function request(port: number, path: string, init?: RequestInit): Promise<{ status: number; type: string | null; body: string }> {
+async function request(
+  port: number,
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; type: string | null; body: string; location: string | null }> {
   const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, init)
   return {
     status: response.status,
     type: response.headers.get('content-type'),
     body: (await response.text()).slice(0, 80),
+    location: response.headers.get('location'),
   }
 }
 
@@ -105,6 +112,7 @@ describe('real Loader composition', () => {
       status: 200,
       type: 'text/javascript; charset=utf-8',
       body: '',
+      location: null,
     })
     await writeFile(join(root!, 'dist', 'app.js'), 'export const rebuilt = true')
     expect(await request(port, '/app.js')).toMatchObject({ status: 200, body: 'export const rebuilt = true' })
@@ -125,6 +133,7 @@ describe('real Loader composition', () => {
       status: 200,
       type: 'text/html; charset=utf-8',
       body: '',
+      location: null,
     })
     untap()
     expect((await request(port, '/')).body).not.toContain('__T__')
@@ -135,7 +144,7 @@ describe('real Loader composition', () => {
     for (const path of ['/', '/index.html']) {
       const get = await request(port, path)
       const head = await request(port, path, { method: 'HEAD' })
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
 
@@ -153,7 +162,7 @@ describe('real Loader composition', () => {
     for (const path of [...ordinaryMisses, ...assetMisses]) {
       const get = await request(port, path)
       const head = await request(port, path, { method: 'HEAD' })
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
 
@@ -170,5 +179,46 @@ describe('real Loader composition', () => {
     await frontendEntry!.fiber?.dispose()
     expect((await request(port, '/no/such/route')).status).toBe(404)
     expect(() => server.registerFallback(() => {})).not.toThrow()
+  })
+
+  it('scopes the SPA and assets to the configured base path', { timeout: 60_000 }, async () => {
+    const loaded = await loadComposition('/ds')
+    const port = loaded.webServer.port
+    const untap = loaded.webServer.tapIndex(html => html.replace('<head>', '<head><script>window.__T__=1</script>'))
+
+    expect(await request(port, '/ds', { redirect: 'manual' })).toMatchObject({
+      status: 308,
+      location: '/ds/',
+    })
+    expect(await request(port, '/ds?x=1', { redirect: 'manual' })).toEqual({
+      status: 308,
+      type: null,
+      body: '',
+      location: '/ds/?x=1',
+    })
+    expect(await request(port, '/ds/')).toMatchObject({
+      status: 200,
+      type: 'text/html; charset=utf-8',
+      body: expect.stringContaining('__T__'),
+    })
+    expect(await request(port, '/ds/app.js')).toMatchObject({
+      status: 200,
+      type: 'text/javascript; charset=utf-8',
+      body: 'export {}',
+    })
+    expect((await request(port, '/ds/..%2fsecret')).status).toBe(403)
+    expect((await request(port, '/')).status).toBe(404)
+    expect((await request(port, '/api')).status).toBe(404)
+    expect((await request(port, '/ds/app.js', { method: 'POST' })).status).toBe(405)
+    untap()
+  })
+
+  it('rejects a static base path that differs from the webserver base path', { timeout: 60_000 }, async () => {
+    try {
+      await loadComposition('/ds', '/other')
+      expect.unreachable('composition accepted divergent base paths')
+    } catch (error) {
+      expect(String(error)).toMatch(/frontend-static: basePath/)
+    }
   })
 })
