@@ -65,6 +65,8 @@ export interface WebBootEntry {
 
 /** The composed client entry graph the host injects as `window.__DSH_BOOT__`. */
 export interface WebBootGraph {
+  /** Serving prefix shared by every browser transport; empty at the origin root. */
+  basePath: string
   /** Consistency anchor over the whole graph (content + bundle hashes). */
   rev: string
   /**
@@ -79,7 +81,7 @@ export interface WebBootGraph {
 export interface BootModuleRow {
   /** Entry name == package name (module-table key). */
   id: string
-  /** Bundle endpoint, '/plugins/<id>/client.js?rev=<rev>'. */
+  /** Bundle endpoint, `${basePath}/plugins/<id>/client.js?rev=<rev>`. */
   url: string
   /** Bundle content hash. */
   rev: string
@@ -99,6 +101,8 @@ export interface BootPluginRow {
 
 /** The parsed boot manifest: one wire, two consumer views. */
 export interface BootManifest {
+  /** Serving prefix shared by every browser transport; empty at the origin root. */
+  basePath: string
   /** Consistency anchor over the whole graph. */
   rev: string
   /** Rows as the module table consumes them. */
@@ -149,6 +153,19 @@ export function parseBootManifest(wire: unknown): BootManifest {
     throw new Error('client-modules: window.__DSH_BOOT__ is missing or not an object')
   }
   const graph = wire as Record<string, unknown>
+  if (typeof graph.basePath !== 'string') {
+    throw new Error('client-modules: boot manifest basePath must be a string')
+  }
+  const segments = graph.basePath.startsWith('/') ? graph.basePath.slice(1).split('/') : []
+  if (
+    graph.basePath !== ''
+    && (
+      segments.length === 0
+      || segments.some(segment => segment === '' || segment === '.' || segment === '..' || !/^[A-Za-z0-9._~-]+$/.test(segment))
+    )
+  ) {
+    throw new Error(`client-modules: boot manifest basePath ${JSON.stringify(graph.basePath)} must be empty or slash-prefixed URL path segments without a trailing slash`)
+  }
   if (typeof graph.rev !== 'string') {
     throw new Error('client-modules: boot manifest rev must be a string')
   }
@@ -184,7 +201,7 @@ export function parseBootManifest(wire: unknown): BootManifest {
       immediately: row.immediately === true,
     })
   }
-  return { rev: graph.rev, modules, plugins }
+  return { basePath: graph.basePath, rev: graph.rev, modules, plugins }
 }
 
 /** One client bundle's factory registration submitted through `window.__ModuleLoader__.load`. */

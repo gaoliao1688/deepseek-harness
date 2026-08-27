@@ -51,7 +51,7 @@ function writeBuiltPackage(packageName: string, client: Record<string, unknown>)
 }
 
 /** Construct the node-half service and capture its plugin-bundle route. */
-function constructWithRoute(packageNames: string[]): { service: ClientModuleRegistry; route: WebRoute } {
+function constructWithRoute(packageNames: string[], basePath = ''): { service: ClientModuleRegistry; route: WebRoute } {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(root!).href + '/'
   ctx.provide('loader', {
@@ -62,10 +62,12 @@ function constructWithRoute(packageNames: string[]): { service: ClientModuleRegi
     },
   })
   let route: WebRoute | undefined
-  const webServer: Pick<WebServer, 'port' | 'register' | 'tapIndex'> = {
+  const webServer: Pick<WebServer, 'port' | 'basePath' | 'path' | 'register' | 'tapIndex'> = {
     port: 0,
+    basePath,
+    path: pathname => `${basePath}${pathname}`,
     register: (candidate) => {
-      if (candidate.path === '/plugins') route = candidate
+      if (candidate.path === `${basePath}/plugins`) route = candidate
       return () => {}
     },
     tapIndex: () => () => {},
@@ -96,6 +98,7 @@ function injectedFacade(graph: WebBootGraph): { html: string; target: ClientModu
 }
 
 const bootGraph = (): WebBootGraph => ({
+  basePath: '',
   rev: 'graph',
   entries: [
     { id: MODULES_ID, url: '/plugins/modules.js?rev=m', rev: 'm' },
@@ -127,6 +130,17 @@ describe('HTML bootstrap facade', () => {
     expect(await system.import(`${RUNTIME_ID}/client`)).toEqual({ marker: 'runtime' })
     expect(() => target.create({ boot: graph, staticModules: {} }))
       .toThrow('create called after module-system boot')
+  })
+
+  it('preloads bundles from the graph under its serving prefix', () => {
+    const graph: WebBootGraph = {
+      ...bootGraph(),
+      basePath: '/ds',
+      entries: bootGraph().entries.map(entry => ({ ...entry, url: `/ds${entry.url}` })),
+    }
+    const { html } = injectedFacade(graph)
+    expect(html).toContain('<script src="/ds/plugins/modules.js?rev=m"></script>')
+    expect(html).toContain('<script src="/ds/plugins/runtime.js?rev=r"></script>')
   })
 
   it('rejects a page that did not preload the modules bundle', () => {
@@ -243,6 +257,32 @@ describe('client bundle activation', () => {
       'cache-control': 'no-cache',
     })
     expect(body).toBe(map)
+  })
+})
+
+describe('serving path prefix', () => {
+  it('prefixes the graph bundle URLs and host bundle route', () => {
+    const packageName = '@fixture/prefixed'
+    writeBuiltPackage(packageName, {})
+    const { service, route } = constructWithRoute([packageName], '/ds')
+
+    expect(route.path).toBe('/ds/plugins')
+    expect(service.graph()).toMatchObject({
+      basePath: '/ds',
+      entries: [{
+        id: packageName,
+        url: expect.stringContaining(`/ds/plugins/${packageName}/client.js?rev=`) as unknown as string,
+      }],
+    })
+  })
+
+  it('changes graph rev when only the serving prefix changes', () => {
+    const packageName = '@fixture/prefix-rev'
+    writeBuiltPackage(packageName, {})
+    const rootGraph = constructWithRoute([packageName]).service.graph()
+    const prefixedGraph = constructWithRoute([packageName], '/ds').service.graph()
+
+    expect(prefixedGraph.rev).not.toBe(rootGraph.rev)
   })
 })
 

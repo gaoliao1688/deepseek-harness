@@ -82,7 +82,7 @@ function bench(
     win.__ModuleLoader__?.load({ id, factory })
   }
   const loader = target.create({
-    boot: { rev: 'graph', entries },
+    boot: { basePath: '', rev: 'graph', entries },
     staticModules: opts.seed ?? {},
     ...(opts.defaultTransport === true ? {} : { loadBundle }),
   })
@@ -302,7 +302,7 @@ describe('failure modes', () => {
   it('double boot is loud', () => {
     const b = bench([])
     const options: ClientModuleCreateOptions = {
-      boot: { rev: 'graph', entries: [] },
+      boot: { basePath: '', rev: 'graph', entries: [] },
       staticModules: {},
     }
     expect(() => b.target.create(options)).toThrow('create called after module-system boot')
@@ -312,6 +312,7 @@ describe('failure modes', () => {
 describe('boot manifest wire', () => {
   it('normalizes absent shared-module fields and carries the declared ones', () => {
     const manifest = parseBootManifest({
+      basePath: '/ds',
       rev: 'graph',
       entries: [
         { id: 'a', url: '/plugins/a/client.js', rev: '1' },
@@ -322,10 +323,22 @@ describe('boot manifest wire', () => {
       { id: 'a', url: '/plugins/a/client.js', rev: '1', external: [] },
       { id: 'b', url: '/plugins/b/client.js', rev: '2', external: ['react'] },
     ])
+    expect(manifest.basePath).toBe('/ds')
+  })
+
+  it.each([
+    [{ rev: 'graph', entries: [] }, 'basePath must be a string'],
+    [{ basePath: 1, rev: 'graph', entries: [] }, 'basePath must be a string'],
+    [{ basePath: 'ds', rev: 'graph', entries: [] }, 'basePath "ds" must be empty or slash-prefixed URL path segments without a trailing slash'],
+    [{ basePath: '/ds/', rev: 'graph', entries: [] }, 'basePath "/ds/" must be empty or slash-prefixed URL path segments without a trailing slash'],
+    [{ basePath: '/ds/../x', rev: 'graph', entries: [] }, 'basePath "/ds/../x" must be empty or slash-prefixed URL path segments without a trailing slash'],
+  ])('rejects an invalid basePath', (wire, message) => {
+    expect(() => parseBootManifest(wire)).toThrow(`client-modules: boot manifest ${message}`)
   })
 
   it('rejects a non-array external', () => {
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries: [{ id: 'a', url: '/a', rev: '1', external: 'react' }],
     })).toThrow('client-modules: boot manifest entry "a" external must be a string array')

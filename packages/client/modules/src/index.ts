@@ -164,10 +164,10 @@ function shortHash(input: string | Buffer): string {
 }
 
 /** Graph row for one bundle rev (url carries the rev as its cache-busting query). */
-function graphRow(id: string, rev: string, fields: WebBootRowFields): WebBootEntry {
+function graphRow(id: string, rev: string, fields: WebBootRowFields, url: string): WebBootEntry {
   return {
     id,
-    url: `/plugins/${id}/client.js?rev=${rev}`,
+    url,
     rev,
     ...(fields.inject !== undefined ? { inject: fields.inject } : {}),
     ...(fields.immediately ? { immediately: true } : {}),
@@ -337,7 +337,7 @@ export class ClientModuleRegistry extends Service {
     }
 
     ctx.effect(
-      () => ctx.webServer.register({ kind: 'prefix', path: '/plugins', handler: this.serveBundle }),
+      () => ctx.webServer.register({ kind: 'prefix', path: ctx.webServer.path('/plugins'), handler: this.serveBundle }),
       'client-modules: bundle route',
     )
     ctx.on('webserver/index-inject', (table) => {
@@ -373,7 +373,7 @@ export class ClientModuleRegistry extends Service {
     if (record === undefined) return undefined
     const rev = shortHash(readFileSync(record.meta.clientPath))
     if (rev === record.entry.rev) return rev
-    record.entry = graphRow(id, rev, record.meta)
+    record.entry = graphRow(id, rev, record.meta, this.ctx.webServer.path(`/plugins/${id}/client.js?rev=${rev}`))
     this.composed = this.compose()
     for (const notify of this.rebuildListeners) {
       // Containment: rebuilt() runs inside the HMR watch callback — a
@@ -411,7 +411,8 @@ export class ClientModuleRegistry extends Service {
 
   private compose(): WebBootGraph {
     const entries = orderByModuleGraph([...this.table.values()].map(record => record.entry))
-    return { rev: shortHash(JSON.stringify(entries)), entries }
+    const basePath = this.ctx.webServer.basePath
+    return { basePath, rev: shortHash(JSON.stringify({ basePath, entries })), entries }
   }
 
   private notifyGraphChanged(): void {
@@ -494,7 +495,10 @@ export class ClientModuleRegistry extends Service {
     // The rev rides the row from here on: a fiber restart reuses the row (and
     // its rev) untouched; only rebuilt() re-reads the bundle.
     const rev = this.initialBundleRevision(entryName, meta.clientPath)
-    this.table.set(entryName, { entry: graphRow(entryName, rev, meta), meta })
+    this.table.set(entryName, {
+      entry: graphRow(entryName, rev, meta, this.ctx.webServer.path(`/plugins/${entryName}/client.js?rev=${rev}`)),
+      meta,
+    })
     return true
   }
 
@@ -534,9 +538,9 @@ export class ClientModuleRegistry extends Service {
     }
     /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server requests. */
     const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
-    // The id may contain a scope slash. Anything else under /plugins (including
-    // /plugins/events when the HMR row is absent) is an unknown resource.
-    const prefix = '/plugins/'
+    // The id may contain a scope slash. Anything else under the prefixed
+    // /plugins route (including its /events child when HMR is absent) is unknown.
+    const prefix = this.ctx.webServer.path('/plugins/')
     const mapSuffix = '/client.js.map'
     const bundleSuffix = '/client.js'
     const isSourceMap = pathname.startsWith(prefix) && pathname.endsWith(mapSuffix)
