@@ -61,6 +61,24 @@ export interface Config {
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
+  /** Explicit URL path prefix under which the composed service is served. */
+  basePath: string
+}
+
+/**
+ * Reject a serving base path that cannot be joined to application pathnames.
+ * @param value - Empty, or slash-prefixed URL path segments without a trailing slash.
+ * @throws When the value contains an empty, dot, encoded, query, or fragment segment.
+ */
+export function assertWebBasePath(value: string): void {
+  if (value === '') return
+  const segments = value.startsWith('/') ? value.slice(1).split('/') : []
+  if (
+    segments.length === 0
+    || segments.some(segment => segment === '' || segment === '.' || segment === '..' || !/^[A-Za-z0-9._~-]+$/.test(segment))
+  ) {
+    throw new Error(`webserver: basePath ${JSON.stringify(value)} must be empty or slash-prefixed URL path segments without a trailing slash`)
+  }
 }
 
 /**
@@ -74,6 +92,7 @@ export class WebServer extends Service {
   static Config: z<Config> = z.object({
     host: z.union([z.const('127.0.0.1'), z.const('0.0.0.0')]).required(),
     port: z.natural().max(65535).required(),
+    basePath: z.string().default(''),
   })
 
   private readonly exact = new Map<string, WebRoute>()
@@ -87,6 +106,7 @@ export class WebServer extends Service {
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'webServer')
+    assertWebBasePath(config.basePath)
   }
 
   /** The listening port (the OS-assigned value when config.port is 0). */
@@ -97,6 +117,24 @@ export class WebServer extends Service {
   /** The configured bind host (the loopback or all-interfaces literal). */
   get host(): Config['host'] {
     return this.config.host
+  }
+
+  /** The explicit URL path prefix under which the composed service is served. */
+  get basePath(): string {
+    return this.config.basePath
+  }
+
+  /**
+   * Prefix an application-absolute pathname with the configured serving path.
+   * @param pathname - Application pathname beginning with `/`.
+   * @returns The pathname rooted at {@link basePath}.
+   * @throws When `pathname` is not application-absolute.
+   */
+  path(pathname: string): string {
+    if (!pathname.startsWith('/')) {
+      throw new Error(`webserver: path ${JSON.stringify(pathname)} must be an absolute pathname`)
+    }
+    return `${this.basePath}${pathname}`
   }
 
   /**
