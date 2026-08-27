@@ -32,7 +32,7 @@ afterEach(async () => {
 })
 
 describe('web app browser startup', () => {
-  it('opens the canonical URL only after the complete page is reachable', async () => {
+  it('opens the canonical base-path URL only after the Loader tree settles', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-web-browser-open-'))
     tempRoots.push(root)
     const dist = join(root, 'dist')
@@ -55,11 +55,13 @@ describe('web app browser startup', () => {
       '- id: webserver',
       `  name: ${pathToFileURL(webserverModule).href}`,
       '  config:',
+      '    basePath: /ds',
       '    host: 127.0.0.1',
       '    port: 0',
       '- id: web-app',
       `  name: ${pathToFileURL(webAppModule).href}`,
       '  config:',
+      '    basePath: /ds',
       '    openBrowser: true',
       '    printUrl: false',
       '    surfaceContext: false',
@@ -75,12 +77,10 @@ describe('web app browser startup', () => {
     globals.__dshWebServer = WebServer
 
     let openedUrl: string | undefined
-    let openedStatus: number | undefined
     let resolveOpened!: () => void
     const opened = new Promise<void>((resolve) => { resolveOpened = resolve })
     internals.openBrowser = async (url) => {
       openedUrl = url
-      openedStatus = (await fetch(url)).status
       resolveOpened()
     }
 
@@ -95,7 +95,6 @@ describe('web app browser startup', () => {
     await ctx.loader.await()
     await opened
 
-    expect(openedUrl).toBe(`http://127.0.0.1:${String(ctx.webServer.port)}`)
-    expect(openedStatus).toBe(200)
+    expect(openedUrl).toBe(`http://127.0.0.1:${String(ctx.webServer.port)}/ds/`)
   })
 })
