@@ -200,23 +200,28 @@ git add packages/client/modules packages/client/hmr
 git commit -m "feat(web): prefix module and HMR transports"
 ```
 
-### Task 5: Prefix HTTP RPC and WebSocket transports
+### Task 5: Prefix HTTP RPC and Gateway WebSocket transports
 
 **Files:**
 
 - Modify: `packages/client/connection/package.json`
 - Modify: `packages/client/connection/src/index.ts`
 - Modify: `packages/client/connection/src/client/index.ts`
-- Modify: `packages/client/connection/src/client/web-api-client.ts`
 - Modify: `packages/client/connection/src/client/rpc.ts`
+- Modify: `packages/client/connection/src/browser-auth.ts`
 - Modify: `packages/client/connection/tests/node-half.host.spec.ts`
 - Modify: `packages/client/connection/tests/client-apply.client.spec.ts`
+- Modify: `packages/client/connection/tests/browser-auth.host.spec.ts`
 - Modify: `packages/client/connection/README.md`
 - Modify: `packages/client/connection/README.zh.md`
+- Modify: `packages/api/gateway/src/index.ts`
+- Modify: `packages/api/gateway/src/client/stream-client.ts`
+- Modify: `packages/api/gateway/tests/gateway-stream.host.spec.ts`
+- Modify: `packages/api/gateway/tests/gateway.client.spec.ts`
 
 - [ ] **Step 1: Write failing Host and browser transport tests**
 
-On the Host, assert registered paths `/ds/api`, `/ds/api/events.mux`, and `/ds/api/events.host`; send a request whose pathname is `/ds/api/goals/create` and verify endpoint extraction remains `goals/create`. On the browser, provide a modules service whose manifest has `basePath: '/ds'` and assert fetch and WebSocket URLs use `/ds/api/...`; retain fixture and transport-override behavior.
+On the Host, assert registered paths `/ds/api`, `/ds/rpc`, and `/ds/api/remote.mux`; send a request whose pathname is `/ds/api/goals/create` and verify endpoint extraction remains `goals/create`. On the browser, provide a modules service whose manifest has `basePath: '/ds'` and assert default fetch and Gateway WebSocket URLs use `/ds/api/...`; retain fixture and transport-override behavior.
 
 - [ ] **Step 2: Run the tests and confirm RED**
 
@@ -226,15 +231,15 @@ Expected: FAIL because the Host and browser still use root `/api`.
 
 - [ ] **Step 3: Implement explicit prefixed transport paths**
 
-Register Host routes through `ctx.webServer.path(API_PATH)` and derive method names relative to that resolved prefix. Add the modules service to the client package's declared injection and dependency metadata. Pass `ctx.modules.manifest.basePath` into `WebApiClient` and `createWebConnectionRpc`; construct all HTTP and WebSocket paths with one local `apiPath(basePath)` helper while leaving injected transport overrides untouched.
+Register the Host Connection route beneath `basePath`, check trust and authentication on the physical request, then rebase it to the logical `/api` path used by existing handlers. Add the modules service to the Client package's declared injection and dependency metadata, and pass `ctx.modules.manifest.basePath` to the default HTTP carrier. Register Gateway's Remote-stream mux through `webServer.path('/api/remote.mux')` and construct its browser URL from the same manifest value. Leave fixture and injected transport overrides untouched. Pass `basePath` to `BrowserAuth` so the token exchange, redirect, and cookie path use the configured serving root.
 
 - [ ] **Step 4: Verify the trust fence**
 
-Add tests proving public `Host: k3s.broad100.cn` plus same-origin HTTPS markers passes when declared in `trustedHosts`, cross-site requests fail, and the existing loopback-only RPC set still returns 403 through the public authority. Run both focused test files and expect PASS.
+Add tests proving public `Host: k3s.broad100.cn` plus same-origin HTTPS markers passes when declared in `trustedHosts`, cross-site requests fail with 403, and a trusted request without an authority-bound browser session fails with 401. Prove that a valid signed browser session authenticates every Host RPC method and stream; there is no method-specific loopback tier. Run the focused Connection and Gateway tests and expect PASS.
 
 - [ ] **Step 5: Document and commit**
 
-Update the README pair to describe the resolved `/basePath/api` transport and unchanged loopback-only methods; re-record it.
+Update the README pair to describe the physical `<basePath>/api` transport, logical path rebasing, Gateway mux, and unified browser session; re-record it.
 
 ```bash
 git add packages/client/connection
@@ -246,8 +251,8 @@ git commit -m "feat(web): prefix browser API transports"
 **Files:**
 
 - Create: `apps/web/tests/base-path.e2e.ts`
-- Create: `apps/web/tests/base-path.snapshot.ts`
-- Create: `apps/web/tests/snapshots/base-path/url.expected.txt`
+- Create: `apps/cli/tests/web-base-path.expected.e2e.ts`
+- Create: `apps/cli/tests/expected/web-base-path/url.expected.txt`
 - Modify: `apps/web/tests/scaffold.ts`
 - Modify: `packages/bundle/web-app/README.md`
 - Modify: `packages/bundle/web-app/README.zh.md`
@@ -257,7 +262,7 @@ git commit -m "feat(web): prefix browser API transports"
 
 - [ ] **Step 1: Add the failing assembled test**
 
-Extend the existing hermetic scaffold to pass `--base-path /ds`. The new test must load `/ds/`, observe at least one `/ds/plugins/` bundle, complete `host.describe` over `/ds/api`, open both `/ds/api/events.*` sockets, and receive 404 from an unprefixed `/api` request to the Harness listener.
+Extend the existing hermetic scaffold to pass `--base-path /ds`. The new test must exchange the process token at `/ds/`, load the clean path, observe at least one `/ds/plugins/` bundle, complete `session/list` over `/ds/api`, open `/ds/api/remote.mux`, and receive 404 from an unprefixed `/api` request to the Harness listener.
 
 - [ ] **Step 2: Run the assembled test and resolve only integration defects**
 
@@ -265,25 +270,26 @@ Run: `pnpm exec vitest run apps/web/tests/base-path.e2e.ts`
 
 Expected after Tasks 1–5: PASS. If it fails, add the smallest owner-local regression test before correcting code.
 
-- [ ] **Step 3: Add the keyless snapshot**
+- [ ] **Step 3: Add the keyless owner-local expected output**
 
-Record the printed canonical URL `http://127.0.0.1:<fixture-port>/ds/` through the real CLI fixture, normalize only the OS-assigned port using the existing snapshot helper, and compare it with `apps/web/tests/snapshots/base-path/url.expected.txt`.
+Record the tokenized canonical URL `http://127.0.0.1:<fixture-port>/ds/?token=<process-token>` through the real built CLI fixture, normalize only the OS-assigned port and random process token, and compare it with `apps/cli/tests/expected/web-base-path/url.expected.txt`. This process output has no recorded session and therefore belongs to the owner-local expected-output lane.
 
-Run: `pnpm run test:snapshot -- -t "web base path"`
+Run: `DSH_EXAMPLE_MODE=lib pnpm exec vitest run --config vitest.expected.config.ts apps/cli/tests/web-base-path.expected.e2e.ts`
 
 Expected: PASS without `DEEPSEEK_API_KEY`.
 
 - [ ] **Step 4: Update paired documentation and the Agent Note lifecycle**
 
-Document `--base-path`, its validation, proxy requirement, and loopback-only method limitation. Rewrite the Agent Note in present tense with `Status: implemented`, `## Decision`, `## Alternatives considered`, and `## Consequences`; remove proposal-only headings. Re-record every changed pair.
+Document `--base-path`, its validation, proxy requirement, and the separate reverse-proxy and Harness browser authentications. Rewrite the Agent Note in present tense with `Status: implemented`, `## Decision`, `## Alternatives considered`, and `## Consequences`; remove proposal-only headings. Re-record every changed pair.
 
 - [ ] **Step 5: Run relevant repository checks**
 
 Run:
 
 ```bash
-pnpm exec vitest run packages/host/webserver/tests/webserver.spec.ts packages/host/frontend-static/tests/frontend-static.spec.ts packages/bundle/web-app/tests/startup.spec.ts packages/bundle/web-app/tests/web-app.spec.ts packages/bundle/web-app/tests/browser-open.spec.ts packages/client/modules/tests/node-half.client.spec.ts packages/client/modules/tests/loader.client.spec.ts packages/client/hmr/tests/node-half.client.spec.ts packages/client/connection/tests/node-half.host.spec.ts packages/client/connection/tests/client-apply.client.spec.ts apps/web/tests/base-path.e2e.ts
-pnpm run test:snapshot -- -t "web base path"
+pnpm exec vitest run packages/host/webserver/tests/webserver.spec.ts packages/host/frontend-static/tests/frontend-static.spec.ts packages/bundle/web-app/tests/startup.spec.ts packages/bundle/web-app/tests/web-app.spec.ts packages/bundle/web-app/tests/browser-open.spec.ts packages/client/modules/tests/node-half.client.spec.ts packages/client/modules/tests/loader.client.spec.ts packages/client/hmr/tests/node-half.client.spec.ts packages/client/connection/tests/node-half.host.spec.ts packages/client/connection/tests/client-apply.client.spec.ts packages/client/connection/tests/browser-auth.host.spec.ts packages/api/gateway/tests/gateway-stream.host.spec.ts packages/api/gateway/tests/gateway.client.spec.ts
+DSH_PLAYWRIGHT_EXECUTABLE_PATH=/usr/bin/google-chrome pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/base-path.e2e.ts
+DSH_EXAMPLE_MODE=lib pnpm exec vitest run --config vitest.expected.config.ts apps/cli/tests/web-base-path.expected.e2e.ts
 pnpm run typecheck
 pnpm run lint
 pnpm run build
@@ -296,7 +302,7 @@ Expected: every command exits 0. Do not substitute `pnpm run test` for the liste
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/web/tests packages/bundle/web-app/README.md packages/bundle/web-app/README.zh.md packages/bundle/web-app/README.i18n.yaml apps/cli/reference/README.md apps/cli/reference/README.zh.md apps/cli/reference/README.i18n.yaml .agents/notes/proposed/feature/2026-08-28-web-base-path.* .agents/notes/implemented/feature/2026-08-28-web-base-path.*
+git add apps/web/tests/base-path.e2e.ts apps/web/tests/scaffold.ts apps/cli/tests/web-base-path.expected.e2e.ts apps/cli/tests/expected/web-base-path/url.expected.txt packages/bundle/web-app/README.md packages/bundle/web-app/README.zh.md packages/bundle/web-app/README.i18n.yaml apps/cli/reference/README.md apps/cli/reference/README.zh.md apps/cli/reference/README.i18n.yaml .agents/notes/proposed/feature/2026-08-28-web-base-path.* .agents/notes/implemented/feature/2026-08-28-web-base-path.*
 git commit -m "test(web): prove prefixed application serving"
 ```
 
@@ -314,7 +320,7 @@ Show the operator the exact unit, Nginx stanza, resolved `pnpm` executable, serv
 
 - [ ] **Step 2: Build and prove loopback startup before persistence**
 
-Run `pnpm run build`, then start the built CLI in a supervised foreground session with `dsh web --no-open --base-path /ds --trusted-host k3s.broad100.cn`. Require `curl -fsS http://127.0.0.1:3080/ds/` to succeed and `curl -fsS http://127.0.0.1:3080/api/` to fail before writing host configuration.
+Run `pnpm run build`, then start the built CLI in a supervised foreground session with `dsh web --no-open --base-path /ds --trusted-host k3s.broad100.cn`. Capture the printed process-token URL without copying it into chat or shell history, exchange it into a temporary cookie jar, and require the clean `http://127.0.0.1:3080/ds/` path to succeed with that cookie. Require the same clean path without the browser cookie to return 401 and `http://127.0.0.1:3080/api/` to return 404 before writing host configuration.
 
 - [ ] **Step 3: Install the approved service and authentication files**
 
@@ -351,7 +357,7 @@ Run `nginx -t`; expect `syntax is ok` and `test is successful`. Start the Harnes
 
 - [ ] **Step 6: Verify public behavior and isolation**
 
-Without credentials, expect 401 from `/ds/`. With credentials, expect 200 for the page and a static asset, successful ordinary RPC and both WebSocket handshakes, and 403 for a loopback-only RPC method. Confirm the existing `/api/` health behavior and root application response are unchanged.
+Without reverse-proxy credentials, expect 401 from `/ds/`. With only reverse-proxy credentials, expect Harness to return 401 for the clean serving root. Exchange the process token through the authenticated proxy, then require 200 for the clean page and a static asset, a successful ordinary RPC, and a successful `/ds/api/remote.mux` handshake with the signed browser cookie. Confirm that cross-site or untrusted-authority requests fail, and that the existing `/api/` health behavior and root application response are unchanged.
 
 - [ ] **Step 7: Exercise the rollback procedure**
 

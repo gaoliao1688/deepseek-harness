@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/client-modules.md
-client-modules.md: 034528f914abbacdb3dd6703c55c976ba26c9f90
-client-modules.zh.md: dfd8f09019129c902fbe90ece9d5ab7715158a3f
+client-modules.md: 94ad51da84b57d7216b94c38ccbcbe7c32b836ec
+client-modules.zh.md: 33e6a1973641b76bc332587fcce7634682ae3a56

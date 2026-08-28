@@ -1,36 +1,18 @@
 /**
  * The /api URL prefix — single source for both halves of the web transport.
- * The node half registers this prefix on the web server; both halves share the
- * event paths below for the browser WebSocket downlinks.
+ * The node half registers this prefix on the web server.
  */
 
 /** Route prefix owning every api request (`/api` and `/api/<anything>`). */
 export const API_PATH = '/api'
 
 /**
- * Resolve the API prefix beneath an already-validated serving base path.
- * @param basePath - Empty or slash-prefixed serving path without a trailing slash.
- * @returns The resolved API prefix.
+ * Prefix one logical Connection path with the validated serving base path.
+ *
+ * @param basePath - Validated serving prefix, or the empty root prefix.
+ * @param path - Logical Connection path beginning with `/`.
+ * @returns The physical path exposed by the web server.
  */
-export function apiPath(basePath: string): string {
-  return `${basePath}${API_PATH}`
+export function connectionPath(basePath: string, path: string): string {
+  return `${basePath}${path}`
 }
-
-/**
- * Rebase a physical request pathname onto its logical channel prefix.
- * @param request - Request whose headers, body, and signal remain unchanged.
- * @param physicalPath - Registered serving prefix present in the request URL.
- * @param logicalPath - Channel prefix consumed by the logical handler.
- * @returns A request carrying the logical pathname and original request metadata.
- */
-export function rebaseRequestPath(request: Request, physicalPath: string, logicalPath: string): Request {
-  const url = new URL(request.url)
-  url.pathname = `${logicalPath}${url.pathname.slice(physicalPath.length)}`
-  return new Request(url, request)
-}
-
-/** Browser mux-frame WebSocket pathname. */
-export const MUX_EVENTS_PATH = `${API_PATH}/events.mux`
-
-/** Browser host-frame WebSocket pathname. */
-export const HOST_EVENTS_PATH = `${API_PATH}/events.host`

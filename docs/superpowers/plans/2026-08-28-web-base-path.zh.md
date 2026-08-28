@@ -200,23 +200,28 @@ git add packages/client/modules packages/client/hmr
 git commit -m "feat(web): prefix module and HMR transports"
 ```
 
-### 任务 5：为 HTTP RPC 和 WebSocket 传输增加前缀
+### 任务 5：为 HTTP RPC 和 Gateway WebSocket 传输增加前缀
 
 **文件：**
 
 - 修改：`packages/client/connection/package.json`
 - 修改：`packages/client/connection/src/index.ts`
 - 修改：`packages/client/connection/src/client/index.ts`
-- 修改：`packages/client/connection/src/client/web-api-client.ts`
 - 修改：`packages/client/connection/src/client/rpc.ts`
+- 修改：`packages/client/connection/src/browser-auth.ts`
 - 修改：`packages/client/connection/tests/node-half.host.spec.ts`
 - 修改：`packages/client/connection/tests/client-apply.client.spec.ts`
+- 修改：`packages/client/connection/tests/browser-auth.host.spec.ts`
 - 修改：`packages/client/connection/README.md`
 - 修改：`packages/client/connection/README.zh.md`
+- 修改：`packages/api/gateway/src/index.ts`
+- 修改：`packages/api/gateway/src/client/stream-client.ts`
+- 修改：`packages/api/gateway/tests/gateway-stream.host.spec.ts`
+- 修改：`packages/api/gateway/tests/gateway.client.spec.ts`
 
 - [ ] **步骤 1：编写失败的 Host 和浏览器传输测试**
 
-在 Host 端断言注册路径 `/ds/api`、`/ds/api/events.mux` 和 `/ds/api/events.host`；发送路径名为 `/ds/api/goals/create` 的请求，并验证端点提取结果仍为 `goals/create`。在浏览器端提供 manifest 含 `basePath: '/ds'` 的 modules 服务，并断言 fetch 和 WebSocket URL 使用 `/ds/api/...`；保留 fixture 和传输覆盖行为。
+在 Host 端断言注册路径 `/ds/api`、`/ds/rpc` 和 `/ds/api/remote.mux`；发送路径名为 `/ds/api/goals/create` 的请求，并验证端点提取结果仍为 `goals/create`。在浏览器端提供 manifest 含 `basePath: '/ds'` 的 modules 服务，并断言默认 fetch 与 Gateway WebSocket URL 使用 `/ds/api/...`；保留 fixture 和传输覆盖行为。
 
 - [ ] **步骤 2：运行测试并确认 RED**
 
@@ -226,15 +231,15 @@ git commit -m "feat(web): prefix module and HMR transports"
 
 - [ ] **步骤 3：实现显式带前缀传输路径**
 
-通过 `ctx.webServer.path(API_PATH)` 注册 Host 路由，并相对于该解析前缀派生方法名。把 modules 服务加入客户端包声明的注入和依赖元数据。把 `ctx.modules.manifest.basePath` 传入 `WebApiClient` 和 `createWebConnectionRpc`；使用一个本地 `apiPath(basePath)` 辅助函数构造所有 HTTP 和 WebSocket 路径，同时保持注入的传输覆盖不变。
+在 `basePath` 下注册 Host Connection 路由，对物理请求检查信任与认证，再把它改写为现有 handler 使用的逻辑 `/api` 路径。把 modules 服务加入 Client 包声明的注入与依赖元数据，并把 `ctx.modules.manifest.basePath` 传给默认 HTTP carrier。通过 `webServer.path('/api/remote.mux')` 注册 Gateway 的 Remote stream mux，并从同一个 manifest 值构造其浏览器 URL。保持 fixture 与注入的 transport override 不变。把 `basePath` 传给 `BrowserAuth`，使 token 交换、重定向和 cookie path 使用已配置的 serving root。
 
 - [ ] **步骤 4：验证信任检查**
 
-增加测试，证明公开的 `Host: k3s.broad100.cn` 配合同源 HTTPS 标记在声明到 `trustedHosts` 后通过，跨站请求失败，且现有仅限回环的 RPC 集合通过公开 authority 访问时仍返回 403。运行两个针对性测试文件并期待 PASS。
+增加测试，证明公开的 `Host: k3s.broad100.cn` 配合同源 HTTPS 标记在声明到 `trustedHosts` 后通过，跨站请求返回 403，且可信请求缺少绑定 authority 的浏览器会话时返回 401。证明有效的签名浏览器会话认证每个 Host RPC 方法与 stream；不存在按方法区分的 loopback 层。运行针对性的 Connection 与 Gateway 测试并期待 PASS。
 
 - [ ] **步骤 5：记录并提交**
 
-更新 README 配对，说明解析后的 `/basePath/api` 传输和不变的仅限回环方法；重新记录该配对。
+更新 README 配对，说明物理 `<basePath>/api` 传输、逻辑路径改写、Gateway mux 与统一浏览器会话；重新记录该配对。
 
 ```bash
 git add packages/client/connection
@@ -246,8 +251,8 @@ git commit -m "feat(web): prefix browser API transports"
 **文件：**
 
 - 创建：`apps/web/tests/base-path.e2e.ts`
-- 创建：`apps/web/tests/base-path.snapshot.ts`
-- 创建：`apps/web/tests/snapshots/base-path/url.expected.txt`
+- 创建：`apps/cli/tests/web-base-path.expected.e2e.ts`
+- 创建：`apps/cli/tests/expected/web-base-path/url.expected.txt`
 - 修改：`apps/web/tests/scaffold.ts`
 - 修改：`packages/bundle/web-app/README.md`
 - 修改：`packages/bundle/web-app/README.zh.md`
@@ -257,7 +262,7 @@ git commit -m "feat(web): prefix browser API transports"
 
 - [ ] **步骤 1：增加失败的组装测试**
 
-扩展现有 hermetic（密闭式）scaffold 以传入 `--base-path /ds`。新测试必须加载 `/ds/`、观察至少一个 `/ds/plugins/` 包、通过 `/ds/api` 完成 `host.describe`、打开两个 `/ds/api/events.*` socket，并且从 Harness 监听器请求无前缀 `/api` 时收到 404。
+扩展现有 hermetic（密闭式）scaffold 以传入 `--base-path /ds`。新测试必须在 `/ds/` 交换进程 token、加载干净路径、观察至少一个 `/ds/plugins/` 包、通过 `/ds/api` 完成 `session/list`、打开 `/ds/api/remote.mux`，并且从 Harness 监听器请求无前缀 `/api` 时收到 404。
 
 - [ ] **步骤 2：运行组装测试并仅修复集成缺陷**
 
@@ -265,25 +270,26 @@ git commit -m "feat(web): prefix browser API transports"
 
 任务 1–5 完成后的预期：PASS。如果失败，在更正代码前先在所属所有者中增加最小回归测试。
 
-- [ ] **步骤 3：增加无密钥快照**
+- [ ] **步骤 3：增加无密钥 owner-local 预期输出**
 
-通过真实 CLI fixture 记录打印出的规范 URL `http://127.0.0.1:<fixture-port>/ds/`，仅使用现有快照辅助函数规范化操作系统分配的端口，并与 `apps/web/tests/snapshots/base-path/url.expected.txt` 比较。
+通过真实 built CLI fixture 记录带 token 的规范 URL `http://127.0.0.1:<fixture-port>/ds/?token=<process-token>`，只规范化操作系统分配的端口与随机进程 token，并与 `apps/cli/tests/expected/web-base-path/url.expected.txt` 比较。该进程输出没有 recorded session，因此归属于 owner-local 预期输出通道。
 
-运行：`pnpm run test:snapshot -- -t "web base path"`
+运行：`DSH_EXAMPLE_MODE=lib pnpm exec vitest run --config vitest.expected.config.ts apps/cli/tests/web-base-path.expected.e2e.ts`
 
 预期：没有 `DEEPSEEK_API_KEY` 时也 PASS。
 
 - [ ] **步骤 4：更新双语文档和 Agent Note 生命周期**
 
-记录 `--base-path`、其验证规则、代理要求和仅限回环方法的限制。使用现在时重写 Agent Note，设置 `Status: implemented`，并使用 `## Decision`、`## Alternatives considered` 和 `## Consequences`；移除提案专用标题。重新记录每个变更的配对。
+记录 `--base-path`、其验证规则、代理要求，以及相互独立的反向代理认证与 Harness 浏览器认证。使用现在时重写 Agent Note，设置 `Status: implemented`，并使用 `## Decision`、`## Alternatives considered` 和 `## Consequences`；移除提案专用标题。重新记录每个变更的配对。
 
 - [ ] **步骤 5：运行相关仓库检查**
 
 运行：
 
 ```bash
-pnpm exec vitest run packages/host/webserver/tests/webserver.spec.ts packages/host/frontend-static/tests/frontend-static.spec.ts packages/bundle/web-app/tests/startup.spec.ts packages/bundle/web-app/tests/web-app.spec.ts packages/bundle/web-app/tests/browser-open.spec.ts packages/client/modules/tests/node-half.client.spec.ts packages/client/modules/tests/loader.client.spec.ts packages/client/hmr/tests/node-half.client.spec.ts packages/client/connection/tests/node-half.host.spec.ts packages/client/connection/tests/client-apply.client.spec.ts apps/web/tests/base-path.e2e.ts
-pnpm run test:snapshot -- -t "web base path"
+pnpm exec vitest run packages/host/webserver/tests/webserver.spec.ts packages/host/frontend-static/tests/frontend-static.spec.ts packages/bundle/web-app/tests/startup.spec.ts packages/bundle/web-app/tests/web-app.spec.ts packages/bundle/web-app/tests/browser-open.spec.ts packages/client/modules/tests/node-half.client.spec.ts packages/client/modules/tests/loader.client.spec.ts packages/client/hmr/tests/node-half.client.spec.ts packages/client/connection/tests/node-half.host.spec.ts packages/client/connection/tests/client-apply.client.spec.ts packages/client/connection/tests/browser-auth.host.spec.ts packages/api/gateway/tests/gateway-stream.host.spec.ts packages/api/gateway/tests/gateway.client.spec.ts
+DSH_PLAYWRIGHT_EXECUTABLE_PATH=/usr/bin/google-chrome pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/base-path.e2e.ts
+DSH_EXAMPLE_MODE=lib pnpm exec vitest run --config vitest.expected.config.ts apps/cli/tests/web-base-path.expected.e2e.ts
 pnpm run typecheck
 pnpm run lint
 pnpm run build
@@ -296,7 +302,7 @@ git diff --check
 - [ ] **步骤 6：Commit**
 
 ```bash
-git add apps/web/tests packages/bundle/web-app/README.md packages/bundle/web-app/README.zh.md packages/bundle/web-app/README.i18n.yaml apps/cli/reference/README.md apps/cli/reference/README.zh.md apps/cli/reference/README.i18n.yaml .agents/notes/proposed/feature/2026-08-28-web-base-path.* .agents/notes/implemented/feature/2026-08-28-web-base-path.*
+git add apps/web/tests/base-path.e2e.ts apps/web/tests/scaffold.ts apps/cli/tests/web-base-path.expected.e2e.ts apps/cli/tests/expected/web-base-path/url.expected.txt packages/bundle/web-app/README.md packages/bundle/web-app/README.zh.md packages/bundle/web-app/README.i18n.yaml apps/cli/reference/README.md apps/cli/reference/README.zh.md apps/cli/reference/README.i18n.yaml .agents/notes/proposed/feature/2026-08-28-web-base-path.* .agents/notes/implemented/feature/2026-08-28-web-base-path.*
 git commit -m "test(web): prove prefixed application serving"
 ```
 
@@ -314,7 +320,7 @@ git commit -m "test(web): prove prefixed application serving"
 
 - [ ] **步骤 2：在持久化前构建并证明回环启动**
 
-运行 `pnpm run build`，然后在受监督的前台会话中使用 `dsh web --no-open --base-path /ds --trusted-host k3s.broad100.cn` 启动已构建 CLI。在写入主机配置前，必须使 `curl -fsS http://127.0.0.1:3080/ds/` 成功，并使 `curl -fsS http://127.0.0.1:3080/api/` 失败。
+运行 `pnpm run build`，然后在受监督的前台会话中使用 `dsh web --no-open --base-path /ds --trusted-host k3s.broad100.cn` 启动已构建 CLI。捕获打印的进程 token URL，但不得把它复制到聊天或 shell 历史；将其交换到临时 cookie jar，并要求携带该 cookie 的干净路径 `http://127.0.0.1:3080/ds/` 成功。写入主机配置前，还要求不带浏览器 cookie 的同一干净路径返回 401，并使 `http://127.0.0.1:3080/api/` 返回 404。
 
 - [ ] **步骤 3：安装已批准的服务和认证文件**
 
@@ -351,7 +357,7 @@ location ^~ /ds/ {
 
 - [ ] **步骤 6：验证公网行为和隔离性**
 
-不带凭据访问 `/ds/` 时期待 401。带凭据时，页面和一个静态资源返回 200，普通 RPC 和两个 WebSocket 握手成功，仅限回环的 RPC 方法返回 403。确认现有 `/api/` 健康行为和根应用响应不变。
+不带反向代理凭据访问 `/ds/` 时期待 401。只带反向代理凭据时，要求 Harness 对干净 serving root 返回 401。通过已认证代理交换进程 token 后，要求携带签名浏览器 cookie 的干净页面和一个静态资源返回 200、普通 RPC 成功，并成功握手 `/ds/api/remote.mux`。确认跨站或 authority 不可信的请求失败，并确认现有 `/api/` 健康行为和根应用响应不变。
 
 - [ ] **步骤 7：演练回滚流程**
 

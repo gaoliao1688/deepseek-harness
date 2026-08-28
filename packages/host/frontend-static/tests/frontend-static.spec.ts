@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
+import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import HttpServer from '@deepseek-ai/dsh-host-webserver'
 import * as FrontendStatic from '../src/index.ts'
 
@@ -27,7 +29,7 @@ afterEach(async () => {
   root = undefined
 })
 
-/** Write a dist fixture and a two-row cordis.yml, then boot it through the real Loader. */
+/** Write a dist fixture and the authenticated Web rows, then boot them through the real Loader. */
 async function loadComposition(basePath = '', staticBasePath = basePath): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-frontend-static-'))
   const dist = join(root, 'dist')
@@ -40,11 +42,16 @@ async function loadComposition(basePath = '', staticBasePath = basePath): Promis
   await mkdir(join(dist, 'empty'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
+    "- name: '@deepseek-ai/dsh-credentials-local'",
+    '  config:',
+    `    path: '${join(root, '.credentials.yaml')}'`,
+    '    watch: false',
     "- name: '@deepseek-ai/dsh-host-webserver'",
     '  config:',
     "    host: '127.0.0.1'",
     '    port: 0',
     ...(basePath === '' ? [] : [`    basePath: '${basePath}'`]),
+    "- name: '@deepseek-ai/dsh-client-connection'",
     '- id: frontend',
     "  name: '@deepseek-ai/dsh-host-frontend-static'",
     '  config:',
@@ -58,7 +65,9 @@ async function loadComposition(basePath = '', staticBasePath = basePath): Promis
   await context.plugin(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
+    ['@deepseek-ai/dsh-credentials-local', LocalCredentials],
     ['@deepseek-ai/dsh-host-webserver', HttpServer],
+    ['@deepseek-ai/dsh-client-connection', Connection],
     ['@deepseek-ai/dsh-host-frontend-static', FrontendStatic],
   ])
   context.loader.internal = {
@@ -86,8 +95,27 @@ async function request(
   return {
     status: response.status,
     type: response.headers.get('content-type'),
-    body: (await response.text()).slice(0, 80),
+    // Window wide enough to keep index body markers visible behind the
+    // served prelude (base anchor + injection rows + boot-readiness tail).
+    body: (await response.text()).slice(0, 200),
     location: response.headers.get('location'),
+  }
+}
+
+/** Exchange the launch token at the configured application root and return a cookie-bearing request wrapper. */
+async function authenticate(loaded: Context, basePath = ''): Promise<(init?: RequestInit) => RequestInit> {
+  const port = loaded.webServer.port
+  const launchUrl = loaded.connection.authenticatedUrl(`http://127.0.0.1:${String(port)}${basePath}/`)
+  const exchange = await fetch(launchUrl, { redirect: 'manual' })
+  expect(exchange.status).toBe(303)
+  expect(exchange.headers.get('location')).toBe(`${basePath}/`)
+  const setCookie = exchange.headers.get('set-cookie')
+  if (setCookie === null) throw new Error('authenticated frontend did not set a cookie')
+  const cookie = setCookie.split(';', 1)[0]!
+  return (init?: RequestInit): RequestInit => {
+    const headers = new Headers(init?.headers)
+    headers.set('cookie', cookie)
+    return { ...init, headers }
   }
 }
 
@@ -100,6 +128,13 @@ describe('real Loader composition', () => {
     expect(unloaded).toEqual([])
     const server = loaded.webServer
     const port = server.port
+    const authenticated = await authenticate(loaded)
+
+    expect(await request(port, '/')).toMatchObject({
+      status: 401,
+      type: 'text/plain; charset=utf-8',
+      body: 'dsh web authentication required; reopen the URL printed by dsh web.\n',
+    })
 
     // Real assets with their MIME types; a live rebuild is served on the next read.
     expect(await request(port, '/app.js')).toMatchObject({ status: 200, type: 'text/javascript; charset=utf-8', body: 'export {}' })
@@ -123,34 +158,34 @@ describe('real Loader composition', () => {
     // Only the root and index path render index.html through registered taps.
     const untap = server.tapIndex(html => html.replace('<head>', '<head><script>window.__T__=1</script>'))
     for (const path of ['/', '/index.html', '/?fixture']) {
-      const got = await request(port, path)
+      const got = await request(port, path, authenticated())
       expect(got.status).toBe(200)
       expect(got.type).toBe('text/html; charset=utf-8')
       expect(got.body).toContain('__T__')
       expect(got.body).toContain('shell')
     }
-    expect(await request(port, '/', { method: 'HEAD' })).toEqual({
+    expect(await request(port, '/', authenticated({ method: 'HEAD' }))).toEqual({
       status: 200,
       type: 'text/html; charset=utf-8',
       body: '',
       location: null,
     })
     untap()
-    expect((await request(port, '/')).body).not.toContain('__T__')
+    expect((await request(port, '/', authenticated())).body).not.toContain('__T__')
 
     // A missing configured index follows the same empty-404 contract for both
     // of its public entry paths and for both supported methods.
     await rm(join(root!, 'dist', 'index.html'))
     for (const path of ['/', '/index.html']) {
-      const get = await request(port, path)
-      const head = await request(port, path, { method: 'HEAD' })
+      const get = await request(port, path, authenticated())
+      const head = await request(port, path, authenticated({ method: 'HEAD' }))
       expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
 
     // Ordinary unknown paths and static-resource misses are empty 404s for
     // both GET and HEAD; neither class can be mistaken for the HTML shell.
-    const ordinaryMisses = ['/no/such/route', '/api/no/such/route', '/empty', '/app.js/child']
+    const ordinaryMisses = ['/no/such/route', '/empty', '/app.js/child']
     const assetMisses = [
       '/missing.js',
       '/missing.css',
@@ -165,6 +200,12 @@ describe('real Loader composition', () => {
       expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
+    expect(await request(port, '/api/no/such/route', authenticated())).toEqual({
+      status: 404,
+      type: 'text/plain;charset=UTF-8',
+      body: 'not found',
+      location: null,
+    })
 
     // Traversal outside the dist root is 403, non-GET/HEAD is 405, and a
     // malformed filesystem target still reaches the webserver's 400 guard.
@@ -181,10 +222,12 @@ describe('real Loader composition', () => {
     expect(() => server.registerFallback(() => {})).not.toThrow()
   })
 
-  it('scopes the SPA and assets to the configured base path', { timeout: 60_000 }, async () => {
+  it('scopes authenticated index responses and public assets to the configured base path', {
+    timeout: 60_000,
+  }, async () => {
     const loaded = await loadComposition('/ds')
-    const port = loaded.webServer.port
-    const untap = loaded.webServer.tapIndex(html => html.replace('<head>', '<head><script>window.__T__=1</script>'))
+    const server = loaded.webServer
+    const port = server.port
 
     expect(await request(port, '/ds', { redirect: 'manual' })).toMatchObject({
       status: 308,
@@ -196,30 +239,53 @@ describe('real Loader composition', () => {
       body: '',
       location: '/ds/?x=1',
     })
-    const index = await request(port, '/ds/')
-    expect(index).toMatchObject({
-      status: 200,
-      type: 'text/html; charset=utf-8',
+    expect(await request(port, '/ds/')).toMatchObject({
+      status: 401,
+      body: 'dsh web authentication required; reopen the URL printed by dsh web.\n',
     })
-    expect(index.body).toContain('__T__')
+
+    const authenticated = await authenticate(loaded, '/ds')
+    const untap = server.tapIndex(html => html.replace('<head>', '<head><script>window.__T__=1</script>'))
+    for (const path of ['/ds/', '/ds/index.html', '/ds/?fixture']) {
+      const got = await request(port, path, authenticated())
+      expect(got).toMatchObject({ status: 200, type: 'text/html; charset=utf-8' })
+      expect(got.body).toContain('<base href="/ds/">')
+      expect(got.body).toContain('__T__')
+      expect(got.body).toContain('shell')
+    }
     expect(await request(port, '/ds/app.js')).toMatchObject({
       status: 200,
       type: 'text/javascript; charset=utf-8',
       body: 'export {}',
     })
+    expect(await request(port, '/ds/app.js', { method: 'HEAD' })).toEqual({
+      status: 200,
+      type: 'text/javascript; charset=utf-8',
+      body: '',
+      location: null,
+    })
+    expect(await request(port, '/ds/api/no/such/route', authenticated())).toMatchObject({
+      status: 404,
+      body: 'not found',
+    })
     expect((await request(port, '/ds/..%2fsecret')).status).toBe(403)
     expect((await request(port, '/')).status).toBe(404)
     expect((await request(port, '/api')).status).toBe(404)
+    expect((await request(port, '/ds-other')).status).toBe(404)
     expect((await request(port, '/ds/app.js', { method: 'POST' })).status).toBe(405)
     untap()
+
+    const frontendEntry = [...loaded.loader.entries()].find(e => e.options.id === 'frontend')
+    expect(frontendEntry).toBeDefined()
+    await frontendEntry!.fiber?.dispose()
+    expect((await request(port, '/ds/app.js')).status).toBe(404)
+    const releaseExact = server.register({ kind: 'exact', path: '/ds', handler: () => {} })
+    const releasePrefix = server.register({ kind: 'prefix', path: '/ds', handler: () => {} })
+    releaseExact()
+    releasePrefix()
   })
 
   it('rejects a static base path that differs from the webserver base path', { timeout: 60_000 }, async () => {
-    try {
-      await loadComposition('/ds', '/other')
-      expect.unreachable('composition accepted divergent base paths')
-    } catch (error) {
-      expect(String(error)).toMatch(/frontend-static: basePath/)
-    }
+    await expect(loadComposition('/ds', '/other')).rejects.toThrow(/frontend-static: basePath/)
   })
 })
