@@ -122,7 +122,7 @@ describe('real Loader composition', () => {
     '/ds/..',
     '/%64s',
   ])('rejects invalid serving base path %j', (basePath) => {
-    expect(() => assertWebBasePath(basePath)).toThrow(/webserver: basePath/)
+    expect(() => { assertWebBasePath(basePath) }).toThrow(/webserver: basePath/)
   })
 
   // Real-Loader composition resolves workspace packages through tsx at test

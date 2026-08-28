@@ -1,4 +1,5 @@
 import type { Browser, Page } from 'playwright'
+import { env } from 'node:process'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
@@ -12,7 +13,7 @@ describe('web e2e: serving base path', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({ basePath: '/ds' })
-    const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
+    const executablePath = env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
     browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
     page = await browser.newPage()
     page.on('response', (response) => {

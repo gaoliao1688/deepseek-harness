@@ -196,11 +196,12 @@ describe('real Loader composition', () => {
       body: '',
       location: '/ds/?x=1',
     })
-    expect(await request(port, '/ds/')).toMatchObject({
+    const index = await request(port, '/ds/')
+    expect(index).toMatchObject({
       status: 200,
       type: 'text/html; charset=utf-8',
-      body: expect.stringContaining('__T__'),
     })
+    expect(index.body).toContain('__T__')
     expect(await request(port, '/ds/app.js')).toMatchObject({
       status: 200,
       type: 'text/javascript; charset=utf-8',

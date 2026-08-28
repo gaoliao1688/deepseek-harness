@@ -286,13 +286,14 @@ describe('serving path prefix', () => {
     const { service, route } = constructWithRoute([packageName], '/ds')
 
     expect(route.path).toBe('/ds/plugins')
-    expect(service.graph()).toMatchObject({
+    const graph = service.graph()
+    expect(graph).toMatchObject({
       basePath: '/ds',
       entries: [{
         id: packageName,
-        url: expect.stringContaining(`/ds/plugins/${packageName}/client.js?rev=`) as unknown as string,
       }],
     })
+    expect(graph.entries[0]?.url).toContain(`/ds/plugins/${packageName}/client.js?rev=`)
   })
 
   it('changes graph rev when only the serving prefix changes', () => {
