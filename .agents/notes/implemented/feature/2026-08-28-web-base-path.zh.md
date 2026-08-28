@@ -20,7 +20,7 @@ Host 在该前缀下提供应用：
 
 - `/ds` 重定向到 `/ds/`，并保留查询字符串。
 - HTML、静态资源、模块包和重新加载资源都保留在 `/ds/` 下。
-- HTTP RPC 使用 `/ds/api`；Gateway Remote stream 使用 `/ds/api/remote.mux`。
+- HTTP RPC 与经过认证的原始下载使用 `/ds/api`；Gateway Remote stream 使用 `/ds/api/remote.mux`。
 - 启动载荷公开规范化前缀，Connection 与 Gateway 浏览器载体据此解析 HTTP 和 WebSocket URL，不再使用根相对常量。
 - 路由注册和展示辅助函数从同一个解析值派生路径。默认的空前缀继续生成现有 `/api` 路径和规范根 URL。
 
@@ -32,7 +32,7 @@ Host 在该前缀下提供应用：
 
 包测试覆盖路径规范化、无效值拒绝、默认根路径兼容性、带前缀的 HTTP 路由、WebSocket 升级、启动元数据、浏览器 URL 构造和绑定 authority 的浏览器会话。真实 Loader 组合使用 `/ds` 启动 Web 应用，加载带前缀的页面和资源，完成连接握手，并证明 Harness 不会认领无前缀的 `/api` 请求。
 
-无密钥 built-CLI 预期输出测试覆盖用户可见的带前缀 URL。组装浏览器测试加载 `/ds/`、观察带前缀的插件 bundle、完成 `session/list`、打开 Gateway Remote stream，并确认无前缀 `/api` 请求收到 404。部署验证不属于本仓库决策，公开使用前仍必须验证两层认证。
+无密钥 built-CLI 预期输出测试覆盖用户可见的带前缀 URL。组装浏览器测试加载 `/ds/`、观察带前缀的插件 bundle、完成 `session/list`、打开 Gateway Remote stream、通过 `/ds/api/session.export` 下载 Session 日志，并确认无前缀 `/api` 请求收到 404。部署验证不属于本仓库决策，公开使用前仍必须验证两层认证。
 
 ## 考虑过的替代方案
 

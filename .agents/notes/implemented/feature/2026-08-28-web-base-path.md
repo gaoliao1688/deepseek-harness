@@ -20,7 +20,7 @@ The Host serves the application beneath that prefix:
 
 - `/ds` redirects to `/ds/` while retaining the query string.
 - HTML, static assets, module bundles, and reload resources remain beneath `/ds/`.
-- HTTP RPC uses `/ds/api`; Gateway Remote streams use `/ds/api/remote.mux`.
+- HTTP RPC and authenticated raw downloads use `/ds/api`; Gateway Remote streams use `/ds/api/remote.mux`.
 - The boot payload exposes the normalized prefix, and the Connection and Gateway browser carriers resolve HTTP and WebSocket URLs from it instead of root-relative constants.
 - Route registration and presentation helpers derive paths from the same resolved value. The default empty prefix continues to produce the existing `/api` paths and canonical root URL.
 
@@ -32,7 +32,7 @@ Harness authentication remains authoritative behind the reverse proxy. The proce
 
 Package tests cover path normalization, rejection of malformed values, default-root compatibility, prefixed HTTP routing, WebSocket upgrades, boot metadata, browser URL construction, and the authority-bound browser session. A real Loader composition starts the Web application with `/ds`, loads the prefixed page and assets, completes the connection handshake, and proves that an unprefixed `/api` request is not claimed by Harness.
 
-A keyless built-CLI expected-output test covers the user-visible prefixed URL. The assembled browser test loads `/ds/`, observes a prefixed plugin bundle, completes `session/list`, opens the Gateway Remote stream, and confirms that an unprefixed `/api` request receives 404. Deployment verification remains outside this repository decision and must validate both authentication layers before public use.
+A keyless built-CLI expected-output test covers the user-visible prefixed URL. Assembled browser tests load `/ds/`, observe a prefixed plugin bundle, complete `session/list`, open the Gateway Remote stream, download a Session log through `/ds/api/session.export`, and confirm that an unprefixed `/api` request receives 404. Deployment verification remains outside this repository decision and must validate both authentication layers before public use.
 
 ## Alternatives considered
 

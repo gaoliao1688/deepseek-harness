@@ -63,10 +63,12 @@ export class SessionLogDownloadController {
   private disposed = false
 
   /**
+   * @param basePath - validated serving prefix from the boot manifest.
    * @param fetcher - HTTP carrier used to read the host-streamed ZIP.
    * @param save - browser save operation.
    */
   constructor(
+    private readonly basePath = '',
     private readonly fetcher: Fetch = (input, init) => fetch(input, init),
     private readonly save: Save = downloadUrl,
   ) {}
@@ -112,7 +114,7 @@ export class SessionLogDownloadController {
   private async run(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     this.publish(sessionId, { open: true, status: 'downloading', error: null })
     try {
-      const url = new URL('/api/session.export', hostBase())
+      const url = new URL(`${this.basePath}/api/session.export`, hostBase())
       url.searchParams.set('sessionId', sessionId)
       url.searchParams.set('includeDescendants', 'true')
       const response = await this.fetcher(url, { method: 'HEAD', signal })

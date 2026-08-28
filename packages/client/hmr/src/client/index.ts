@@ -1,8 +1,8 @@
 /**
  * client-hmr, browser half: hot-reload driver for client plugin entries.
  *
- * Listens on the host's prefixed system SSE channel (`GET /plugins/events` at
- * the origin root); on a `rebuilt` frame it reloads the entry's bundle and
+ * Listens on the host's system SSE channel (`GET <basePath>/plugins/events`);
+ * on a `rebuilt` frame it reloads the entry's bundle and
  * swaps the cordis fiber in place. Every graph entry is a plugin bundle
  * — `immediately` rows differ only in stage-one prefetch (a boot
  * optimization), so all rostered plugin packages share these reload semantics;

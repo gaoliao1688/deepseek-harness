@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-28-web-base-path.md
-2026-08-28-web-base-path.md: c425e5cf5c1b30a43c8a70c2e46279a3a1d80ebf
-2026-08-28-web-base-path.zh.md: 7a59e7977e212ab3f03b2f419923c02a5ed1d0ba
+2026-08-28-web-base-path.md: 27d615e5fef2c58721312355805a184bb3c74387
+2026-08-28-web-base-path.zh.md: 37c1b88324343c425aa80efa7e495cad391a808e
