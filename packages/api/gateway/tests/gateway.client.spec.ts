@@ -294,8 +294,9 @@ class FakeWebSocket extends EventTarget {
 async function bench(
   call: ConnectionHandle['rpc']['call'],
   carrier: 'in-process' | 'web' = 'in-process',
+  basePath = '',
 ): Promise<Context> {
-  const { ctx } = await benchFiber(call, carrier)
+  const { ctx } = await benchFiber(call, carrier, undefined, basePath)
   return ctx
 }
 
@@ -303,6 +304,7 @@ async function benchFiber(
   call: ConnectionHandle['rpc']['call'],
   carrier: 'in-process' | 'web' = 'in-process',
   open: NonNullable<ConnectionHandle['rpc']['open']> = () => unexpectedInProcessStream(),
+  basePath = '',
 ): Promise<{
   readonly ctx: Context
   readonly client: Fiber
@@ -310,6 +312,7 @@ async function benchFiber(
 }> {
   const ctx = new Context()
   await ctx.plugin(TypertRegistry)
+  ctx.provide('modules', { manifest: { basePath } } as never)
   const rpc = carrier === 'web'
     ? { call }
     : { call, open }
@@ -410,6 +413,7 @@ async function loaderReadinessBench(readiness: Promise<unknown>): Promise<{
 }> {
   const ctx = new Context()
   await ctx.plugin(TypertRegistry)
+  ctx.provide('modules', { manifest: { basePath: '' } } as never)
   const generation = new GenerationHarness()
   const stop = vi.fn<() => void>()
   const start = vi.fn<ConnectionHandle['start']>(() => ({ stop }))
@@ -1818,6 +1822,7 @@ describe('Client Typert API', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(TypertRegistry)
+      ctx.provide('modules', { manifest: { basePath: '' } } as never)
       await ctx.plugin({ inject: [], apply: applyConnection })
       await ctx.plugin({ inject, apply })
       const connection = ctx.get('connection') as ConnectionHandle | undefined
@@ -2093,7 +2098,7 @@ describe('Client Typert API', () => {
     })
     FakeWebSocket.sockets.length = 0
     const call = vi.fn<ConnectionHandle['rpc']['call']>()
-    const ctx = await bench(call, 'web')
+    const ctx = await bench(call, 'web', '/ds')
     expect(FakeWebSocket.sockets).toHaveLength(1)
     const dispose = await ctx.remote.$mount({ package: '@fixture/stream', descriptors: [streamDescriptor()] })
     try {
@@ -2101,7 +2106,7 @@ describe('Client Typert API', () => {
       const firstItem = first.next()
       await vi.waitFor(() => { expect(FakeWebSocket.sockets[0]?.sent).toHaveLength(1) })
       const socket = FakeWebSocket.sockets[0]!
-      expect(socket.url).toBe('wss://harness.example/api/remote.mux')
+      expect(socket.url).toBe('wss://harness.example/ds/api/remote.mux')
       const opened = JSON.parse(socket.sent[0]!) as { streamId: string }
       expect(opened).toMatchObject({
         type: 'open',
@@ -2171,7 +2176,7 @@ describe('Remote stream client carrier lifecycle', () => {
       vi.useFakeTimers()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
-        const client = new RemoteStreamMuxClient()
+        const client = new RemoteStreamMuxClient('')
         client.start()
         client.start()
         expect(FakeWebSocket.sockets).toHaveLength(1)
@@ -2209,7 +2214,7 @@ describe('Remote stream client carrier lifecycle', () => {
         expect(final.closedWith).toContainEqual({ code: 1000, reason: 'disposed' })
         expect(warn).toHaveBeenCalledTimes(3)
 
-        const stopping = new RemoteStreamMuxClient()
+        const stopping = new RemoteStreamMuxClient('')
         stopping.start()
         const racing = FakeWebSocket.sockets[4]!
         racing.open()
@@ -2224,10 +2229,10 @@ describe('Remote stream client carrier lifecycle', () => {
     })
   })
 
-  it('shares an in-flight connection and uses the internal ws URL without a browser origin', async () => {
+  it('shares an in-flight connection and prefixes the internal ws URL without a browser origin', async () => {
     await withFakeWebSocket(undefined, async () => {
       FakeWebSocket.autoOpen = false
-      const client = new RemoteStreamMuxClient()
+      const client = new RemoteStreamMuxClient('/ds')
       const first = client.open('feed/follow', { label: 'first' }, new AbortController().signal)
         [Symbol.asyncIterator]()
       const second = client.open('feed/follow', { label: 'second' }, new AbortController().signal)
@@ -2236,7 +2241,7 @@ describe('Remote stream client carrier lifecycle', () => {
       const secondPending = second.next()
       expect(FakeWebSocket.sockets).toHaveLength(1)
       const socket = FakeWebSocket.sockets[0]!
-      expect(socket.url).toBe('ws://dsh.internal/api/remote.mux')
+      expect(socket.url).toBe('ws://dsh.internal/ds/api/remote.mux')
 
       socket.open()
       await vi.waitFor(() => { expect(socket.sent).toHaveLength(2) })
@@ -2255,7 +2260,7 @@ describe('Remote stream client carrier lifecycle', () => {
       vi.useFakeTimers()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
-        const closedClient = new RemoteStreamMuxClient()
+        const closedClient = new RemoteStreamMuxClient('')
         const closed = closedClient.open('feed/follow', {}, new AbortController().signal)
           [Symbol.asyncIterator]().next()
         FakeWebSocket.sockets[0]!.drop()
@@ -2269,14 +2274,14 @@ describe('Remote stream client carrier lifecycle', () => {
         await expect(closed).resolves.toEqual({ done: true, value: undefined })
         await closedClient.close()
 
-        const disposedClient = new RemoteStreamMuxClient()
+        const disposedClient = new RemoteStreamMuxClient('')
         const disposed = disposedClient.open('feed/follow', {}, new AbortController().signal)
           [Symbol.asyncIterator]().next()
         FakeWebSocket.sockets[2]!.fail()
         await disposedClient.close()
         await expect(disposed).rejects.toThrow('Remote stream client disposed')
 
-        const abortedClient = new RemoteStreamMuxClient()
+        const abortedClient = new RemoteStreamMuxClient('')
         const abort = new AbortController()
         const aborted = abortedClient.open('feed/follow', {}, abort.signal)[Symbol.asyncIterator]().next()
         abort.abort('cancelled while connecting')
@@ -2292,7 +2297,7 @@ describe('Remote stream client carrier lifecycle', () => {
 
   it('fails active streams on an invalid frame and ignores later frames', async () => {
     await withFakeWebSocket('https://harness.example', async () => {
-      const client = new RemoteStreamMuxClient()
+      const client = new RemoteStreamMuxClient('')
       const stream = client.open('feed/follow', {}, new AbortController().signal)[Symbol.asyncIterator]()
       const pending = stream.next()
       await vi.waitFor(() => { expect(FakeWebSocket.sockets[0]?.sent).toHaveLength(1) })
@@ -2313,7 +2318,7 @@ describe('Remote stream client carrier lifecycle', () => {
 
   it('completes a stream and drops a frame racing with cancellation', async () => {
     await withFakeWebSocket('https://harness.example', async () => {
-      const client = new RemoteStreamMuxClient()
+      const client = new RemoteStreamMuxClient('')
       const completed = client.open('feed/follow', {}, new AbortController().signal)
         [Symbol.asyncIterator]()
       const completedPending = completed.next()
@@ -2337,7 +2342,7 @@ describe('Remote stream client carrier lifecycle', () => {
 
   it('contains non-Error cancellation reasons and late socket close events', async () => {
     await withFakeWebSocket('http://harness.example', async () => {
-      const cancelledClient = new RemoteStreamMuxClient()
+      const cancelledClient = new RemoteStreamMuxClient('')
       const abort = new AbortController()
       const cancelled = cancelledClient.open('feed/follow', {}, abort.signal)[Symbol.asyncIterator]().next()
       await vi.waitFor(() => { expect(FakeWebSocket.sockets[0]?.sent).toHaveLength(1) })
@@ -2346,7 +2351,7 @@ describe('Remote stream client carrier lifecycle', () => {
       await cancelledClient.close()
 
       FakeWebSocket.dispatchClose = false
-      const disposedClient = new RemoteStreamMuxClient()
+      const disposedClient = new RemoteStreamMuxClient('')
       const disposed = disposedClient.open('feed/follow', {}, new AbortController().signal)
         [Symbol.asyncIterator]().next()
       await vi.waitFor(() => { expect(FakeWebSocket.sockets[1]?.sent).toHaveLength(1) })

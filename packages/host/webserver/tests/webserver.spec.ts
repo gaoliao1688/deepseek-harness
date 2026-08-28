@@ -15,7 +15,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import HttpServer, { renderIndexInjections } from '../src/index.ts'
+import HttpServer, { assertWebBasePath, renderIndexInjections } from '../src/index.ts'
+import type { Config } from '../src/index.ts'
 
 let root: string | undefined
 let context: Context | undefined
@@ -28,7 +29,7 @@ afterEach(async () => {
 })
 
 /** Write a cordis.yml with one webserver row, then boot it through the real Loader. */
-async function loadComposition(port = 0, gzip = false): Promise<Context> {
+async function loadComposition(port = 0, gzip = false, basePath = ''): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
@@ -36,6 +37,7 @@ async function loadComposition(port = 0, gzip = false): Promise<Context> {
     '  config:',
     "    host: '127.0.0.1'",
     `    port: ${String(port)}`,
+    ...(basePath === '' ? [] : [`    basePath: ${JSON.stringify(basePath)}`]),
     ...(gzip
       ? [
         '    compression: gzip',
@@ -97,16 +99,58 @@ async function upgrade(port: number, path: string): Promise<ReturnType<typeof co
 }
 
 describe('real Loader composition', () => {
+  it('retains the validated base path when the caller mutates its config object', () => {
+    context = new Context()
+    const config: Config = { host: '127.0.0.1', port: 0, basePath: '/ds' }
+    const server = new HttpServer(context, config)
+    config.basePath = '/other'
+    expect(server.basePath).toBe('/ds')
+    expect(server.path('/api')).toBe('/ds/api')
+  })
+
+  it('rejects an invalid base path through real Loader composition', async () => {
+    await expect(loadComposition(0, false, '/ds/')).rejects.toThrow(/webserver: basePath/)
+  })
+
+  it.each([
+    { configured: '', expectedPath: '/api' },
+    { configured: '/ds', expectedPath: '/ds/api' },
+  ])(
+    'exposes and joins the serving base path $configured',
+    { timeout: 60_000 },
+    async ({ configured, expectedPath }) => {
+      const loaded = await loadComposition(0, false, configured)
+      expect(loaded.webServer.basePath).toBe(configured)
+      expect(loaded.webServer.path('/api')).toBe(expectedPath)
+      expect(() => loaded.webServer.path('api')).toThrow(/absolute pathname/)
+    },
+  )
+
+  it.each([
+    'ds',
+    '/ds/',
+    '/',
+    '/ds?mode=1',
+    '/ds#fragment',
+    '/ds//api',
+    '/./ds',
+    '/ds/..',
+    '/%64s',
+  ])('rejects invalid serving base path %j', (basePath) => {
+    expect(() => { assertWebBasePath(basePath) }).toThrow(/webserver: basePath/)
+  })
+
   it('applies gzip only to eligible socket-backed HTTP responses', { timeout: 60_000 }, async () => {
-    expect(HttpServer.Config({ host: '127.0.0.1', port: 0 })).toEqual({
+    expect(HttpServer.Config({ host: '127.0.0.1', port: 0, basePath: '' })).toEqual({
       host: '127.0.0.1',
       port: 0,
+      basePath: '',
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,
     })
     expect(() => HttpServer.Config({
-      host: '127.0.0.1', port: 0, compressionLevel: 10,
+      host: '127.0.0.1', port: 0, basePath: '', compressionLevel: 10,
     })).toThrow()
 
     const loaded = await loadComposition(0, true)

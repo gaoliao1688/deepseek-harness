@@ -13,10 +13,20 @@ afterEach(() => {
 })
 
 describe('SessionLogDownloadController', () => {
+  it('prefixes the Host download path with the serving base path', async () => {
+    const fetcher = vi.fn(async () => new Response('zip', { status: 200 }))
+    const controller = new SessionLogDownloadController('/ds', fetcher, vi.fn())
+
+    await controller.download(SID)
+
+    const [url] = fetcher.mock.calls[0] as unknown as [URL]
+    expect(url.pathname).toBe('/ds/api/session.export')
+  })
+
   it('downloads the host ZIP and publishes one shared success state', async () => {
     const fetcher = vi.fn(async () => new Response('zip', { status: 200 }))
     const save = vi.fn()
-    const controller = new SessionLogDownloadController(fetcher, save)
+    const controller = new SessionLogDownloadController('', fetcher, save)
 
     await controller.download(SID)
 
@@ -39,7 +49,7 @@ describe('SessionLogDownloadController', () => {
   it('collapses concurrent gestures and preserves a dismissed dialog', async () => {
     const response = Promise.withResolvers<Response>()
     const fetcher = vi.fn(() => response.promise)
-    const controller = new SessionLogDownloadController(fetcher, vi.fn())
+    const controller = new SessionLogDownloadController('', fetcher, vi.fn())
 
     const first = controller.download(SID)
     const second = controller.download(SID)
@@ -55,7 +65,7 @@ describe('SessionLogDownloadController', () => {
 
   it('publishes HTTP and transport failures without leaking rejections', async () => {
     const http = new SessionLogDownloadController(
-      async () => new Response('backend unavailable', { status: 500 }), vi.fn(),
+      '', async () => new Response('backend unavailable', { status: 500 }), vi.fn(),
     )
     await http.download(SID)
     expect(http.store.getSnapshot().bySession[SID]).toEqual({
@@ -64,14 +74,14 @@ describe('SessionLogDownloadController', () => {
       error: 'Export failed: HTTP 500 backend unavailable',
     })
 
-    const transport = new SessionLogDownloadController(async () => { throw 'offline' }, vi.fn())
+    const transport = new SessionLogDownloadController('', async () => { throw 'offline' }, vi.fn())
     await transport.download(SID)
     expect(transport.store.getSnapshot().bySession[SID]?.error).toBe('offline')
 
     transport.dismiss('absent' as SessionId)
 
     const emptyDetail = new SessionLogDownloadController(
-      async () => ({
+      '', async () => ({
         ok: false, status: 503, text: async () => { throw new Error('body unavailable') },
       }) as unknown as Response,
       vi.fn(),
@@ -88,7 +98,7 @@ describe('SessionLogDownloadController', () => {
         reject(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
       }, { once: true })
     }))
-    const controller = new SessionLogDownloadController(fetcher, vi.fn())
+    const controller = new SessionLogDownloadController('', fetcher, vi.fn())
     const pending = controller.download(SID)
 
     await controller.dispose()
@@ -115,7 +125,7 @@ describe('SessionLogDownloadController', () => {
 
   it('defaults dialog openness when state is externally cleared before settlement', async () => {
     const success = Promise.withResolvers<Response>()
-    const successful = new SessionLogDownloadController(() => success.promise, vi.fn())
+    const successful = new SessionLogDownloadController('', () => success.promise, vi.fn())
     const successRun = successful.download(SID)
     successful.store.set({ bySession: {} })
     success.resolve(new Response('zip'))
@@ -123,7 +133,7 @@ describe('SessionLogDownloadController', () => {
     expect(successful.store.getSnapshot().bySession[SID]?.open).toBe(true)
 
     const failure = Promise.withResolvers<Response>()
-    const failing = new SessionLogDownloadController(() => failure.promise, vi.fn())
+    const failing = new SessionLogDownloadController('', () => failure.promise, vi.fn())
     const failureRun = failing.download(SID)
     failing.store.set({ bySession: {} })
     failure.reject(new Error('failed after clear'))

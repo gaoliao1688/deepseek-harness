@@ -108,6 +108,7 @@ function bench(
   ]
   const loader = target.create({
     boot: {
+      basePath: '',
       rev: 'graph',
       entries: entries.map(({ initialUrl: _initialUrl, inject, external, ...entry }) => ({
         ...entry,
@@ -345,7 +346,7 @@ describe('failure modes', () => {
   it('double boot is loud', () => {
     const b = bench([])
     const options: ClientModuleCreateOptions = {
-      boot: { rev: 'graph', entries: [], batches: [] },
+      boot: { basePath: '', rev: 'graph', entries: [], batches: [] },
       staticModules: {},
     }
     expect(() => b.target.create(options)).toThrow('create called after module-system boot')
@@ -355,21 +356,34 @@ describe('failure modes', () => {
 describe('boot manifest wire', () => {
   it('normalizes absent shared-module fields and carries the declared ones', () => {
     const manifest = parseBootManifest({
+      basePath: '/ds',
       rev: 'graph',
       entries: [
-        { id: 'a', url: '/plugins/a/client.js', rev: '1', inject: ['b'] },
-        { id: 'b', url: '/plugins/b/client.js', rev: '2', external: ['react'] },
+        { id: 'a', url: '/ds/plugins/a/client.js', rev: '1', inject: ['b'] },
+        { id: 'b', url: '/ds/plugins/b/client.js', rev: '2', external: ['react'] },
       ],
-      batches: [{ phase: 'application', url: '/batch.js', rev: 'batch', entries: ['a', 'b'] }],
+      batches: [{ phase: 'application', url: '/ds/batch.js', rev: 'batch', entries: ['a', 'b'] }],
     })
     expect(manifest.modules).toEqual([
-      { id: 'a', url: '/plugins/a/client.js', initialUrl: '/batch.js', rev: '1', inject: ['b'], external: [] },
-      { id: 'b', url: '/plugins/b/client.js', initialUrl: '/batch.js', rev: '2', inject: [], external: ['react'] },
+      { id: 'a', url: '/ds/plugins/a/client.js', initialUrl: '/ds/batch.js', rev: '1', inject: ['b'], external: [] },
+      { id: 'b', url: '/ds/plugins/b/client.js', initialUrl: '/ds/batch.js', rev: '2', inject: [], external: ['react'] },
     ])
+    expect(manifest.basePath).toBe('/ds')
+  })
+
+  it.each([
+    [{ rev: 'graph', entries: [], batches: [] }, 'basePath must be a string'],
+    [{ basePath: 1, rev: 'graph', entries: [], batches: [] }, 'basePath must be a string'],
+    [{ basePath: 'ds', rev: 'graph', entries: [], batches: [] }, 'basePath "ds" must be empty or slash-prefixed URL path segments without a trailing slash'],
+    [{ basePath: '/ds/', rev: 'graph', entries: [], batches: [] }, 'basePath "/ds/" must be empty or slash-prefixed URL path segments without a trailing slash'],
+    [{ basePath: '/ds/../x', rev: 'graph', entries: [], batches: [] }, 'basePath "/ds/../x" must be empty or slash-prefixed URL path segments without a trailing slash'],
+  ])('rejects an invalid basePath', (wire, message) => {
+    expect(() => parseBootManifest(wire)).toThrow(`client-modules: boot manifest ${message}`)
   })
 
   it('rejects a non-array external', () => {
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries: [{ id: 'a', url: '/a', rev: '1', external: 'react' }],
       batches: [{ phase: 'application', url: '/batch.js', rev: 'batch', entries: ['a'] }],
@@ -377,21 +391,22 @@ describe('boot manifest wire', () => {
   })
 
   it('requires the batch table', () => {
-    expect(() => parseBootManifest({ rev: 'graph', entries: [] }))
+    expect(() => parseBootManifest({ basePath: '', rev: 'graph', entries: [] }))
       .toThrow('client-modules: boot manifest batches must be an array')
   })
 
   it('rejects malformed batch phases', () => {
     const entry = { id: 'a', url: '/a.js', rev: '1' }
-    expect(() => parseBootManifest({ rev: 'graph', entries: [entry], batches: [null] }))
+    expect(() => parseBootManifest({ basePath: '', rev: 'graph', entries: [entry], batches: [null] }))
       .toThrow('client-modules: boot manifest batch is not an object')
     expect(() => parseBootManifest({
-      rev: 'graph', entries: [entry], batches: [{ phase: 'idle', url: '/b.js', rev: 'b', entries: ['a'] }],
+      basePath: '', rev: 'graph', entries: [entry], batches: [{ phase: 'idle', url: '/b.js', rev: 'b', entries: ['a'] }],
     })).toThrow('boot manifest batch phase must be "bootstrap" or "application"')
   })
 
   it('rejects duplicate batch URLs', () => {
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries: [
         { id: 'a', url: '/a.js', rev: '1' },
@@ -406,6 +421,7 @@ describe('boot manifest wire', () => {
 
   it('allows several batches in one scheduling phase', () => {
     const manifest = parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries: [
         { id: 'a', url: '/a.js', rev: '1' },
@@ -422,10 +438,10 @@ describe('boot manifest wire', () => {
   it('requires complete batch fields and non-empty entries', () => {
     const entry = { id: 'a', url: '/a.js', rev: '1' }
     expect(() => parseBootManifest({
-      rev: 'graph', entries: [entry], batches: [{ phase: 'application', entries: ['a'] }],
+      basePath: '', rev: 'graph', entries: [entry], batches: [{ phase: 'application', entries: ['a'] }],
     })).toThrow('boot manifest application batch must carry string url/rev')
     expect(() => parseBootManifest({
-      rev: 'graph', entries: [entry], batches: [{ phase: 'application', url: '/b.js', rev: 'b', entries: [] }],
+      basePath: '', rev: 'graph', entries: [entry], batches: [{ phase: 'application', url: '/b.js', rev: 'b', entries: [] }],
     })).toThrow('boot manifest application batch entries must be a non-empty string array')
   })
 
@@ -435,11 +451,13 @@ describe('boot manifest wire', () => {
       { id: 'b', url: '/b.js', rev: '2' },
     ]
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries,
       batches: [{ phase: 'application', url: '/batch.js', rev: 'b', entries: ['ghost'] }],
     })).toThrow('boot manifest application batch names unknown entry "ghost"')
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries,
       batches: [
@@ -448,6 +466,7 @@ describe('boot manifest wire', () => {
       ],
     })).toThrow('boot manifest entry "a" belongs to more than one batch')
     expect(() => parseBootManifest({
+      basePath: '',
       rev: 'graph',
       entries,
       batches: [{ phase: 'application', url: '/batch.js', rev: 'b', entries: ['a'] }],

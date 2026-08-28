@@ -48,6 +48,9 @@
       "path": "../../llm/llm"
     },
     {
+      "path": "../modules"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     },
     {

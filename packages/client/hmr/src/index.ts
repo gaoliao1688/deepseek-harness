@@ -2,7 +2,7 @@
  * HMR plugin, node half: the host end of the dev reload chain. One interval
  * stat-polls every graph row's client bundle (polling by design: network mounts
  * deliver no inotify events), reports changes through
- * `clientModuleHost.rebuilt(id)`, and serves the `/plugins/events` SSE channel
+ * `clientModuleHost.rebuilt(id)`, and serves the prefixed `/plugins/events` SSE channel
  * broadcasting graph/rebuilt frames to the browser half (src/client/).
  * The web bundle mounts this row unconditionally: without a rebuild
  * watcher rewriting client bundles, the poll observes no changes and the
@@ -155,7 +155,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }, 'client-hmr: bundle watches')
 
-  // --- /plugins/events SSE channel ----------------------------------------
+  // --- Prefixed /plugins/events SSE channel -------------------------------
   const connections = new Set<ServerResponse>()
 
   const connect = (res: ServerResponse): void => {
@@ -175,7 +175,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const disposeRoute = ctx.webServer.register({
       kind: 'exact',
-      path: EVENTS_ENDPOINT,
+      path: ctx.webServer.path(EVENTS_ENDPOINT),
       handler: (req, res) => {
         // Named routes match ahead of the carrier's method gate; keep the old
         // global 405 semantics for non-GET hits on this endpoint.
@@ -197,5 +197,5 @@ export function apply(ctx: Context, config: Config): void {
       for (const res of connections) res.destroy()
       connections.clear()
     }
-  }, 'client-hmr: /plugins/events channel')
+  }, 'client-hmr: prefixed /plugins/events channel')
 }

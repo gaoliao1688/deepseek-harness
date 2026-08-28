@@ -61,12 +61,14 @@ function writeBuiltPackage(packageName: string, client: Record<string, unknown>)
 function constructWithRoute(
   packageNames: string[],
   options: {
+    basePath?: string
     contextBaseUrl?: string
     entryBaseUrl?: string
     internal?: NonNullable<Context['loader']['internal']>
   } = {},
 ): { context: Context; service: ClientModuleRegistry; route: WebRoute } {
   const ctx = new Context()
+  const basePath = options.basePath ?? ''
   ctx.baseUrl = options.contextBaseUrl ?? pathToFileURL(root!).href + '/'
   ctx.provide('loader', {
     internal: options.internal,
@@ -82,10 +84,12 @@ function constructWithRoute(
     },
   })
   let route: WebRoute | undefined
-  const webServer: Pick<WebServer, 'port' | 'register' | 'tapIndex'> = {
+  const webServer: Pick<WebServer, 'port' | 'basePath' | 'path' | 'register' | 'tapIndex'> = {
     port: 0,
+    basePath,
+    path: pathname => `${basePath}${pathname}`,
     register: (candidate) => {
-      if (candidate.path === '/plugins') route = candidate
+      if (candidate.path === `${basePath}/plugins`) route = candidate
       return () => {}
     },
     tapIndex: () => () => {},
@@ -140,6 +144,7 @@ function injectedFacade(graph: WebBootGraph): { html: string; target: ClientModu
 }
 
 const bootGraph = (): WebBootGraph => ({
+  basePath: '',
   rev: 'graph',
   entries: [
     { id: MODULES_ID, url: comboUrl([MODULES_ID], 'm'), rev: 'm' },
@@ -203,6 +208,18 @@ describe('HTML bootstrap facade', () => {
     graph.batches.push({ phase: 'application', url: secondUrl, rev: 'app-2', entries: [secondId] })
     expect(bootInjections(graph).flatMap(row => row.kind === 'script-preload' ? [row.src] : []))
       .toEqual([APPLICATION_URL, secondUrl])
+  })
+
+  it('injects prefixed application and bootstrap combo URLs', () => {
+    const graph = bootGraph()
+    graph.basePath = '/ds'
+    graph.entries = graph.entries.map(entry => ({ ...entry, url: `/ds${entry.url}` }))
+    graph.batches = graph.batches.map(batch => ({ ...batch, url: `/ds${batch.url}` }))
+
+    const { html } = injectedFacade(graph)
+
+    expect(html).toContain(`/ds${APPLICATION_URL.replaceAll('&', '&amp;')}`)
+    expect(html).toContain(`/ds${BOOTSTRAP_URL.replaceAll('&', '&amp;')}`)
   })
 
   it('rejects a page that did not preload the modules bundle', () => {
@@ -739,6 +756,36 @@ describe('client bundle activation', () => {
       originalSource: `/plugins/${unmappedName}/client.js`,
     })
     expect(consumer.findEntry(2, 0)).toMatchObject({ originalSource: '/packages/demo/mapped.ts' })
+  })
+
+  it('serves every advertised combo resource only under the configured prefix', async () => {
+    const packageName = '@fixture/prefixed-combo'
+    const clientPath = writePackage(packageName)
+    mkdirSync(dirname(clientPath), { recursive: true })
+    writeFileSync(clientPath, 'module.exports = { generation: 1 }\n')
+    const { service, route } = constructWithRoute([packageName], { basePath: '/ds' })
+    const graph = service.graph()
+    const row = graph.entries[0]!
+    const batch = graph.batches[0]!
+
+    expect(route.path).toBe('/ds/plugins')
+    expect(graph.basePath).toBe('/ds')
+    expect(row.url).toMatch(/^\/ds\/plugins\/\?\?[^&]+&rev=/)
+    expect(batch.url).toMatch(/^\/ds\/plugins\/\?\?[^&]+&rev=/)
+    const script = await routeRequest(route, batch.url)
+    expect(script.status).toBe(200)
+    expect(script.body.toString('utf8')).toContain(`sourceMappingURL=${mapUrl(batch.url)}`)
+    const sourceMap = JSON.parse((await routeRequest(route, mapUrl(batch.url))).body.toString('utf8')) as {
+      sections: { map: { sources: string[] } }[]
+    }
+    expect(sourceMap.sections[0]?.map.sources).toEqual([`/ds/plugins/${packageName}/client.js`])
+    expect((await routeRequest(route, batch.url.slice('/ds'.length))).status).toBe(404)
+
+    writeFileSync(clientPath, 'module.exports = { generation: 2 }\n')
+    service.rebuilt(packageName)
+    const rebuilt = service.graph().entries[0]!
+    expect(rebuilt.url).toMatch(/^\/ds\/plugins\/\?\?[^&]+&rev=/)
+    expect((await routeRequest(route, rebuilt.url)).status).toBe(200)
   })
 })
 

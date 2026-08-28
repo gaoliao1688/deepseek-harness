@@ -3,7 +3,7 @@
  * releases a consumer whose config reads `ctx.webStartup` directly.
  */
 
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -55,6 +55,7 @@ export const apply = ctx => globalThis.__webStartupApply(ctx)
     `  name: ${pathToFileURL(join(dir, 'reader.mjs')).href}`,
     `  inject: [${WEB_STARTUP_SERVICE}]`,
     '  config:',
+    '    basePath: !!js ctx.webStartup.basePath',
     "    host: !!js ctx.webStartup.host ?? '127.0.0.1'",
     '    openBrowser: !!js ctx.webStartup.openBrowser',
     '    port: !!js ctx.webStartup.port ?? 3080',
@@ -90,12 +91,14 @@ describe('web command-line provider', () => {
   it('publishes each flag and releases direct service expressions', async () => {
     const { values, observed } = await bootProvider([
       '--host', '127.0.0.1',
+      '--base-path', '/ds',
       '--no-open',
       '--port', '8080',
       '--trusted-host', 'lab.internal', 'lab-2.internal',
       '--trusted-host', '10.0.0.9',
     ])
     expect(values).toEqual({
+      basePath: '/ds',
       host: '127.0.0.1',
       openBrowser: false,
       port: 8080,
@@ -107,8 +110,9 @@ describe('web command-line provider', () => {
 
   it('leaves deployment values to each consumer when flags omit them', async () => {
     const { values, observed } = await bootProvider([])
-    expect(values).toEqual({ openBrowser: true, trustedHosts: [] })
+    expect(values).toEqual({ basePath: '', openBrowser: true, trustedHosts: [] })
     expect(observed.readerConfig).toEqual({
+      basePath: '',
       host: '127.0.0.1',
       openBrowser: true,
       port: 3080,
@@ -120,7 +124,9 @@ describe('web command-line provider', () => {
     const { values, observed } = await bootProvider(['--help'])
     expect(observed.out).toContain('dsh --profile web')
     expect(observed.out).toContain('--no-open')
+    expect(observed.out).toContain('--base-path <path>')
     expect(observed.out).toContain('--trusted-host')
+    expect(observed.out).toContain('dsh --profile web --base-path /ds')
     expect(values).toBeUndefined()
     expect(observed.readerConfig).toBeUndefined()
     expect(observed.exits).toEqual([0])
@@ -140,5 +146,18 @@ describe('web command-line provider', () => {
     expect(values).toBeUndefined()
     expect(observed.readerConfig).toBeUndefined()
     expect(observed.exits).toEqual([1])
+  })
+
+  it.each(['ds', '/ds/', '/'])('rejects invalid base path %j before the consumer activates', async (basePath) => {
+    const { values, observed } = await bootProvider(['--base-path', basePath])
+    expect(observed.out).toContain('--base-path must be empty or slash-prefixed URL path segments without a trailing slash')
+    expect(values).toBeUndefined()
+    expect(observed.readerConfig).toBeUndefined()
+    expect(observed.exits).toEqual([1])
+  })
+
+  it('wires the startup base path into both composed Web rows', () => {
+    const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    expect(patch.match(/basePath: !!js ctx\.webStartup\.basePath/g)).toHaveLength(2)
   })
 })

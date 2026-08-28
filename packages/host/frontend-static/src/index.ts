@@ -1,39 +1,39 @@
 /**
- * @deepseek-ai/dsh-host-frontend-static — SPA dist server over the webserver
- * fallback seat: serves the built frontend directory with explicit index
- * entry points. A readable index renders at the dist root and configured index
- * path; missing paths return 404, traversal outside the dist root is 403,
- * unknown extensions ship as octet-stream, and non-GET/HEAD is 405. Every
- * index response first passes Connection's browser authentication, then the
- * webserver's index render (structured injection rows, then raw taps).
- * Non-index assets stay public. The dist location is workspace knowledge of
- * the composing application, so `distIndex` is typically supplied through a
- * `!!js` expression, never hardcoded by a deployment.
+ * @deepseek-ai/dsh-host-frontend-static — SPA dist server over webserver
+ * static routes. An empty base path uses the fallback seat; a non-empty path
+ * owns only its exact redirect and prefix. Missing paths return 404, traversal
+ * outside the dist root is 403, unknown extensions ship as octet-stream, and
+ * non-GET/HEAD is 405. Every index response first passes Connection's browser
+ * authentication, then the webserver's index render. Non-index assets stay
+ * public. The composing application supplies `distIndex`.
  * @module @deepseek-ai/dsh-host-frontend-static
  */
 
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import { assertWebBasePath } from '@deepseek-ai/dsh-host-webserver'
 
 /** Stable Cordis plugin name. */
 export const name = 'frontend-static'
 
-/** Services required before the authenticated fallback seat can be claimed. */
+/** Services required before authenticated static routes can be registered. */
 export const inject = ['webServer', 'connection']
 
-/** Plugin config: the dist anchor. */
+/** Plugin config: the dist anchor and serving path. */
 export interface Config {
   /** Absolute path of index.html inside the dist root. */
   distIndex: string
+  /** URL path prefix shared with the webserver. */
+  basePath: string
 }
 
 export const Config: z<Config> = z.object({
   distIndex: z.string().required(),
+  basePath: z.string().default(''),
 })
 
 const HTML_MIME = 'text/html; charset=utf-8'
@@ -106,38 +106,74 @@ export async function serveStatic(
 }
 
 /**
- * Claim the webserver fallback seat and serve the dist.
- * @param ctx - plugin context carrying the webServer service.
+ * Register the authenticated static owner and serve the dist.
+ * @param ctx - plugin context carrying the webServer and Connection services.
  * @param config - validated {@link Config}.
+ * @throws When the configured base path is invalid or differs from the webserver.
  */
 export function apply(ctx: Context, config: Config): void {
   const distIndex = config.distIndex
+  const basePath = config.basePath
+  assertWebBasePath(basePath)
+  if (basePath !== ctx.webServer.basePath) {
+    throw new Error(
+      `frontend-static: basePath ${JSON.stringify(basePath)} does not match `
+      + `webserver basePath ${JSON.stringify(ctx.webServer.basePath)}`,
+    )
+  }
   const distRoot = dirname(distIndex)
-  // The dist is built with a relative base so the same files mount under any
-  // static directory; served pages also answer deep SPA-fallback paths, where
-  // relative asset URLs would resolve under the request directory, so the
-  // served form anchors them at the site root ahead of every URL-bearing tag.
+  // The dist is built with relative URLs so the same files mount under any
+  // serving path. The served form anchors them at that path ahead of every
+  // URL-bearing tag.
   const renderIndex = async (): Promise<string> => {
     const body = ctx.webServer.renderIndex(await readFile(distIndex, 'utf8'))
-    return body.replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="/">`)
+    return body.replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="${basePath}/">`)
   }
-  ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
-    // Non-GET/HEAD without a matching named route is 405 (fallback-only
-    // semantics: named routes own their method handling).
+  const serve = async (req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405)
       res.end()
       return
     }
-    /* v8 ignore next -- node:http always sets url on server requests */
-    const rawPath = new URL(req.url ?? '/', 'http://x').pathname
     await serveStatic(
-      decodeURIComponent(rawPath),
+      decodeURIComponent(pathname),
       res,
       distRoot,
       distIndex,
       () => ctx.connection.authorizeIndex(req, res),
       renderIndex,
     )
-  }), 'frontend-static: fallback seat')
+  }
+  if (basePath === '') {
+    ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname
+      await serve(req, res, pathname)
+    }), 'frontend-static: fallback seat')
+    return
+  }
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: basePath,
+    handler: (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405)
+        res.end()
+        return
+      }
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const url = new URL(req.url ?? '/', 'http://x')
+      res.writeHead(308, { location: `${basePath}/${url.search}` })
+      res.end()
+    },
+  }), 'frontend-static: base redirect')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: basePath,
+    handler: async (req, res) => {
+      /* v8 ignore next -- node:http always sets url on server requests */
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname.slice(basePath.length)
+      await serve(req, res, pathname)
+    },
+  }), 'frontend-static: scoped static route')
 }

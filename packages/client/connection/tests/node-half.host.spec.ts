@@ -16,7 +16,8 @@ import { provideBrowserCredentials } from './browser-credentials.ts'
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
-): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
+  basePath = '',
+): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port' | 'basePath' | 'path'> {
   return {
     register(route) {
       if (routes.some(candidate => candidate.kind === route.kind && candidate.path === route.path)) {
@@ -31,6 +32,8 @@ function fakeHttpServer(
     },
     tapIndex: () => () => {},
     port: 0,
+    basePath,
+    path: pathname => `${basePath}${pathname}`,
   }
 }
 
@@ -81,7 +84,7 @@ function fakeResponse(): {
   return { response, state }
 }
 
-async function mounted(config?: { trustedHosts?: string[] }): Promise<{
+async function mounted(config?: { trustedHosts?: string[] }, basePath = ''): Promise<{
   routes: WebRoute[]
   upgrades: WebUpgradeRoute[]
   connection: HostConnectionHandle
@@ -91,7 +94,7 @@ async function mounted(config?: { trustedHosts?: string[] }): Promise<{
   const routes: WebRoute[] = []
   const upgrades: WebUpgradeRoute[] = []
   provideBrowserCredentials(ctx)
-  ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+  ctx.provide('webServer', fakeHttpServer(routes, upgrades, basePath) as WebServer)
   const fiber = ctx.plugin({ inject: [...inject], apply }, config)
   await fiber.await()
   return {
@@ -153,6 +156,33 @@ describe('connection node half', () => {
     await dispose()
     expect(routes).toHaveLength(0)
     expect(upgrades).toHaveLength(0)
+  })
+
+  it('registers and dispatches physical API and generic RPC paths below basePath', async () => {
+    const { routes, connection, dispose } = await mounted({ trustedHosts: ['harness.example'] }, '/ds')
+    expect(routes.map(route => route.path)).toEqual(['/ds/api'])
+    const removeApi = connection.rpc.intercept(
+      '/api',
+      endpoint => endpoint === 'goals/create',
+      async () => ({ ok: true, value: { accepted: true } }),
+    )
+    const remove = connection.rpc.handle('/rpc', async () => ({ ok: true, value: null }))
+    expect(routes.map(route => route.path)).toEqual(['/ds/api', '/ds/rpc'])
+    const cookie = browserCookie(connection, 'harness.example')
+    const body = { type: 'client-request', rpcId: 'prefixed', method: 'goals/create', payload: {} }
+    const apiResponse = fakeResponse()
+    await routes[0]!.handler(fakePost({
+      host: 'harness.example', origin: 'http://harness.example',
+      'sec-fetch-site': 'same-origin', cookie,
+    }, '/ds/api/goals/create', body), apiResponse.response)
+    expect(apiResponse.state.status).toBe(200)
+    const response = fakeResponse()
+    await routes[1]!.handler(fakePost({ host: 'harness.example', cookie }, '/ds/rpc/goals/create', body), response.response)
+    expect(response.state.status).toBe(200)
+    expect(routes.some(route => route.path === '/api' || route.path === '/rpc')).toBe(false)
+    await removeApi()
+    await remove()
+    await dispose()
   })
 
   it('refuses an untrusted Host on any /api path before the bridge runs', async () => {

@@ -214,7 +214,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
       )
       webCtx.effect(() => {
         const route: WebUpgradeRoute = {
-          path: REMOTE_STREAM_MUX_PATH,
+          path: webCtx.webServer.path(REMOTE_STREAM_MUX_PATH),
           handler: (req, socket, head) => {
             const rejection = webCtx.connection.requestRejection(req)
             if (rejection !== undefined) {

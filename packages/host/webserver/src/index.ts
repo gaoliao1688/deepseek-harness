@@ -61,12 +61,38 @@ export interface Config {
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
+  /** Explicit URL path prefix under which the composed service is served. */
+  basePath: string
   /** Response compression for socket-backed HTTP requests. @default 'none' */
   compression?: 'none' | 'gzip'
   /** Gzip DEFLATE level from 0 through 9. @default 1 */
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+}
+
+/**
+ * Reject a serving base path that cannot be joined to application pathnames.
+ * @param value - Empty, or slash-prefixed URL path segments without a trailing slash.
+ * @throws When the value contains an empty, dot, encoded, query, or fragment segment.
+ */
+export function assertWebBasePath(value: string): void {
+  if (value === '') return
+  const segments = value.startsWith('/') ? value.slice(1).split('/') : []
+  if (
+    segments.length === 0
+    || segments.some(segment => (
+      segment === ''
+      || segment === '.'
+      || segment === '..'
+      || !/^[A-Za-z0-9._~-]+$/.test(segment)
+    ))
+  ) {
+    throw new Error(
+      `webserver: basePath ${JSON.stringify(value)} must be empty or slash-prefixed `
+      + 'URL path segments without a trailing slash',
+    )
+  }
 }
 
 const DEFAULT_COMPRESSION = 'none' as const
@@ -125,6 +151,7 @@ export class WebServer extends Service {
   static Config: z<Config> = z.object({
     host: z.union([z.const('127.0.0.1'), z.const('0.0.0.0')]).required(),
     port: z.natural().max(65535).required(),
+    basePath: z.string().default(''),
     compression: z.union([z.const('none'), z.const('gzip')]).default(DEFAULT_COMPRESSION),
     compressionLevel: z.number().step(1).min(0).max(9).default(DEFAULT_COMPRESSION_LEVEL),
     compressionThresholdBytes: z.natural().default(DEFAULT_COMPRESSION_THRESHOLD_BYTES),
@@ -139,9 +166,12 @@ export class WebServer extends Service {
   private server!: Server
   private listenedPort!: number
   private readonly gzip: NodeMiddleware | undefined
+  private readonly servingBasePath: string
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'webServer')
+    assertWebBasePath(config.basePath)
+    this.servingBasePath = config.basePath
     const resolved = config as ResolvedConfig
     this.gzip = resolved.compression === 'gzip' ? createGzipMiddleware(resolved) : undefined
   }
@@ -154,6 +184,24 @@ export class WebServer extends Service {
   /** The configured bind host (the loopback or all-interfaces literal). */
   get host(): Config['host'] {
     return this.config.host
+  }
+
+  /** The explicit URL path prefix under which the composed service is served. */
+  get basePath(): string {
+    return this.servingBasePath
+  }
+
+  /**
+   * Prefix an application-absolute pathname with the configured serving path.
+   * @param pathname - Application pathname beginning with `/`.
+   * @returns The pathname rooted at {@link basePath}.
+   * @throws When `pathname` is not application-absolute.
+   */
+  path(pathname: string): string {
+    if (!pathname.startsWith('/')) {
+      throw new Error(`webserver: path ${JSON.stringify(pathname)} must be an absolute pathname`)
+    }
+    return `${this.basePath}${pathname}`
   }
 
   /**

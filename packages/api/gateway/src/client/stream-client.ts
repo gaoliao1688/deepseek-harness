@@ -61,6 +61,11 @@ export class RemoteStreamMuxClient {
   private running = false
   private disposed = false
 
+  /**
+   * @param basePath - canonical serving prefix from the boot manifest.
+   */
+  constructor(private readonly basePath: string) {}
+
   /** Start the persistent physical connection; repeated calls are inert. */
   start(): void {
     if (this.running || this.disposed) return
@@ -140,7 +145,7 @@ export class RemoteStreamMuxClient {
   }
 
   private connect(): Promise<WebSocket> {
-    const socket = new WebSocket(remoteStreamUrl())
+    const socket = new WebSocket(remoteStreamUrl(this.basePath))
     const connecting = new Promise<WebSocket>((resolve, reject) => {
       let settled = false
       const rejectCandidate = (error: Error): void => {
@@ -339,10 +344,10 @@ class StreamInbox {
   }
 }
 
-function remoteStreamUrl(): string {
+function remoteStreamUrl(basePath: string): string {
   const location = (globalThis as { location?: { origin?: string } }).location
   const base = location?.origin !== undefined && location.origin !== 'null' ? location.origin : INTERNAL_BASE
-  const url = new URL(REMOTE_STREAM_MUX_PATH, base)
+  const url = new URL(`${basePath}${REMOTE_STREAM_MUX_PATH}`, base)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   return url.href
 }

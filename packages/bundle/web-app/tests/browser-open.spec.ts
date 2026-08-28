@@ -33,7 +33,7 @@ afterEach(async () => {
 })
 
 describe('web app browser startup', () => {
-  it('opens the canonical URL only after the complete page is reachable', async () => {
+  it('opens the authenticated base-path URL only after the complete page is reachable', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-web-browser-open-'))
     tempRoots.push(root)
     const dist = join(root, 'dist')
@@ -62,6 +62,7 @@ describe('web app browser startup', () => {
       '- id: webserver',
       `  name: ${pathToFileURL(webserverModule).href}`,
       '  config:',
+      '    basePath: /ds',
       '    host: 127.0.0.1',
       '    port: 0',
       '- id: connection',
@@ -69,6 +70,7 @@ describe('web app browser startup', () => {
       '- id: web-app',
       `  name: ${pathToFileURL(webAppModule).href}`,
       '  config:',
+      '    basePath: /ds',
       '    openBrowser: true',
       '    printUrl: false',
       '    surfaceContext: false',
@@ -120,7 +122,7 @@ describe('web app browser startup', () => {
     await ctx.loader.await()
     await opened
 
-    expect(openedUrl).toBe(`http://127.0.0.1:${String(ctx.webServer.port)}/?token=fixture-token`)
+    expect(openedUrl).toBe(`http://127.0.0.1:${String(ctx.webServer.port)}/ds/?token=fixture-token`)
     expect(openedStatus).toBe(200)
   })
 })

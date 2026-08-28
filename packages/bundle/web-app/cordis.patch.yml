@@ -112,6 +112,7 @@
       name: '@deepseek-ai/dsh-host-webserver'
       inject: [webStartup]
       config:
+        basePath: !!js ctx.webStartup.basePath
         host: !!js ctx.webStartup.host ?? '127.0.0.1'
         port: !!js ctx.webStartup.port ?? 3080
         compression: gzip
@@ -131,6 +132,7 @@
       name: '@deepseek-ai/dsh-web-app'
       inject: [webStartup]
       config:
+        basePath: !!js ctx.webStartup.basePath
         openBrowser: !!js ctx.webStartup.openBrowser
         printUrl: true
         surfaceContext: true

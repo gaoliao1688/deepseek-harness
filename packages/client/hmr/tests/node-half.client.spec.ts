@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientArtifactBaseline, ClientModuleRegistry, WebBootGraph } from '@deepseek-ai/dsh-client-modules'
 import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { apply, Config, EVENTS_ENDPOINT, inject } from '../src/index.ts'
+import { apply as applyClient } from '../src/client/index.ts'
 
 const POLL_MS = 20
 
@@ -44,6 +45,7 @@ function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOption
     graph: (): WebBootGraph => {
       options.beforeGraphRead?.()
       return {
+        basePath: '',
         rev: 'r',
         entries: [...rows.keys()].map(id => ({ id, url: `/plugins/??${id}/client.js&rev=r`, rev: 'r' })),
         batches: [],
@@ -74,14 +76,16 @@ function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOption
 
 // Structural fake: the plugin only touches register(); the service class
 // carries private state a literal cannot (and need not) reproduce.
-function fakeHttpServer(routes: WebRoute[]): WebServer {
-  const fake: Pick<WebServer, 'register' | 'tapIndex' | 'port'> = {
+function fakeHttpServer(routes: WebRoute[], basePath = ''): WebServer {
+  const fake: Pick<WebServer, 'register' | 'tapIndex' | 'port' | 'basePath' | 'path'> = {
     register(route) {
       routes.push(route)
       return () => { routes.splice(routes.indexOf(route), 1) }
     },
     tapIndex: () => () => {},
     port: 0,
+    basePath,
+    path: pathname => `${basePath}${pathname}`,
   }
   return fake as WebServer
 }
@@ -131,6 +135,14 @@ describe('hmr node half', () => {
     writeFileSync(bundle, 'v4-after-dispose')
     await new Promise(resolve => setTimeout(resolve, POLL_MS * 4))
     expect(clientModuleHost.rebuiltCalls).toHaveLength(0)
+  })
+
+  it('registers the event channel under the serving prefix', async () => {
+    const routes: WebRoute[] = []
+    const fiber = await mount(fakeClientModuleHost(new Map()), fakeHttpServer(routes, '/ds'))
+
+    expect(routes[0]).toMatchObject({ kind: 'exact', path: '/ds/plugins/events' })
+    await fiber.dispose()
   })
 
   it('follows graph changes: rows added after activation get watched', async () => {
@@ -224,5 +236,32 @@ describe('hmr node half', () => {
 
     await vi.waitFor(() => { expect(clientModuleHost.rebuiltCalls).toEqual(['pkg-a', 'pkg-a']) }, { timeout: 3_000 })
     await fiber.dispose()
+  })
+})
+
+describe('hmr browser half', () => {
+  it.each([
+    ['', '/plugins/events'],
+    ['/ds', '/ds/plugins/events'],
+  ])('opens the event source under manifest basePath %j', (basePath, expected) => {
+    const urls: string[] = []
+    class FakeEventSource {
+      constructor(url: string) { urls.push(url) }
+      addEventListener(): void {}
+      close(): void {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const ctx = new Context()
+    ctx.provide('loader', { entries: function* () {} })
+    ctx.provide('modules', {
+      manifest: { basePath, rev: 'r', modules: [], plugins: [] },
+      invalidate: () => {},
+      prefetch: async () => {},
+    })
+
+    applyClient(ctx)
+
+    expect(urls).toEqual([expected])
+    vi.unstubAllGlobals()
   })
 })

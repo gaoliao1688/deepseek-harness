@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {
   ConnectionHandle,
 } from '@deepseek-ai/dsh-client-connection/client'
+import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type {
   InvocationDescriptor,
   TypertClientEventListener,
@@ -113,8 +114,8 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Required Client services: the Typert registry and the existing Connection carrier. */
-export const inject = ['typert', 'connection']
+/** Required Client services: Typert, Connection, and the boot manifest's module system. */
+export const inject = ['typert', 'connection', 'modules']
 
 /**
  * Install the typed Client Remote service.
@@ -128,13 +129,14 @@ class ClientRemoteService extends Service implements ClientRemote {
   private readonly ownerCtx: Context
   private readonly connection: ConnectionHandle
   private readonly namespaces = new Map<string, RemoteNamespaceHandle>()
-  private readonly streams = new RemoteStreamMuxClient()
+  private readonly streams: RemoteStreamMuxClient
   private readonly events: ClientRemoteEvents
   private mutations = Promise.resolve()
 
   constructor(ctx: Context) {
     super(ctx, 'remote')
     this.ownerCtx = ctx
+    this.streams = new RemoteStreamMuxClient(ctx.modules.manifest.basePath)
     const connection = ctx.get('connection') as ConnectionHandle
     this.connection = connection
     this.events = new ClientRemoteEvents(

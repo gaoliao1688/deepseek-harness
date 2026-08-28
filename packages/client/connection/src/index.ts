@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-credentials'
 // Activates the webServer Context merge used below.
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { API_PATH } from './api-path.ts'
+import { API_PATH, connectionPath } from './api-path.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority } from './api-request-trust.ts'
 import { BrowserAuth } from './browser-auth.ts'
@@ -41,7 +41,7 @@ export {
 } from './rpc-schema.ts'
 export { HostConnectionService } from './rpc-host.ts'
 
-export { API_PATH } from './api-path.ts'
+export { API_PATH, connectionPath } from './api-path.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'client-connection'
@@ -108,12 +108,13 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   const connection = new HostConnectionService(
     ctx,
     trustedHosts,
-    await BrowserAuth.create(ctx.root, ctx.credentials, cookieMaxAgeDays),
+    await BrowserAuth.create(ctx.root, ctx.credentials, cookieMaxAgeDays, ctx.webServer.basePath),
   )
   const fetchHandler = connection.createSharedFetchHandler(API_PATH)
+  const resolvedApiPath = connectionPath(ctx.webServer.basePath, API_PATH)
   const route: WebRoute = {
     kind: 'prefix',
-    path: API_PATH,
+    path: resolvedApiPath,
     handler: async (req, res) => {
       const rejection = connection.requestRejection(req)
       if (rejection !== undefined) {
@@ -121,11 +122,24 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
         res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
         return
       }
-      await bridge(req, res, fetchHandler, maxRequestBodyBytes)
+      await bridge(req, res, rebaseFetchHandler(fetchHandler, resolvedApiPath), maxRequestBodyBytes)
     },
   }
-  ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
+  ctx.effect(() => ctx.webServer.register(route), `client-connection: ${resolvedApiPath} route`)
   ctx.inject(['attachments'], (attachmentCtx) => {
     assertImageBodyCapacity(attachmentCtx, maxRequestBodyBytes)
   })
+}
+
+function rebaseFetchHandler(
+  handler: { fetch(request: Request): Promise<Response> },
+  physicalPrefix: string,
+): { fetch(request: Request): Promise<Response> } {
+  return {
+    fetch(request) {
+      const url = new URL(request.url)
+      url.pathname = `${API_PATH}${url.pathname.slice(physicalPrefix.length)}`
+      return handler.fetch(new Request(url, request))
+    },
+  }
 }

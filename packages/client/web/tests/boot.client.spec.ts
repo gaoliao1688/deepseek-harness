@@ -81,6 +81,7 @@ describe('bootstrap failure rendering', () => {
       installFacade()
       const duplicate = { id: 'duplicate', url: '/duplicate/client.js', rev: '1' }
       win.__DSH_BOOT__ = {
+        basePath: '',
         rev: 'graph',
         entries: [duplicate, duplicate],
         batches: [{ phase: 'application', url: '/batch.js', rev: 'batch', entries: ['duplicate'] }],
@@ -108,6 +109,7 @@ describe('plugin activation', () => {
     ]
     const applicationUrl = '/application.js'
     win.__DSH_BOOT__ = {
+      basePath: '',
       rev: 'graph',
       entries,
       batches: [{ phase: 'application', url: applicationUrl, rev: 'batch', entries: entries.map(row => row.id) }],
@@ -168,6 +170,7 @@ describe('plugin activation', () => {
       { id: 'renderer', url: '/renderer.js', rev: '1' },
     ]
     win.__DSH_BOOT__ = {
+      basePath: '',
       rev: 'graph',
       entries,
       batches: [{

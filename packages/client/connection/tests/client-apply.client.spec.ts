@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   apply,
+  inject,
   type ClientTransportHooks,
   type ConnectionGenerationSource,
   type ConnectionHandle,
@@ -50,9 +51,17 @@ function installGeneration(handle: ConnectionHandle): GenerationProbe {
   return probe
 }
 
-async function mount(): Promise<ConnectionHandle> {
+function parseRpcId(body: BodyInit | null | undefined): string {
+  if (typeof body !== 'string') throw new Error('expected a string RPC request body')
+  const payload = JSON.parse(body) as { rpcId?: unknown }
+  if (typeof payload.rpcId !== 'string') throw new Error('expected an RPC request id')
+  return payload.rpcId
+}
+
+async function mount(basePath = ''): Promise<ConnectionHandle> {
   const ctx = new Context()
-  await ctx.plugin({ apply, inject: [] })
+  ctx.provide('modules', { manifest: { basePath } } as never)
+  await ctx.plugin({ apply, inject: [...inject] })
   const handle = ctx.get('connection') as ConnectionHandle | undefined
   if (handle === undefined) throw new Error('ctx.connection not provided')
   return handle
@@ -282,6 +291,32 @@ describe('connection client apply', () => {
       method: 'goals/create',
       payload: { args: { agentId: 'agent-1' } },
     })
+  })
+
+  it('prefixes default HTTP RPC without changing an explicit transport override', async () => {
+    ;(globalThis as Win).location = {
+      hostname: 'harness.example', search: '', origin: 'https://harness.example',
+    }
+    const seen: URL[] = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url)
+      seen.push(url)
+      return Response.json({ type: 'server-response', rpcId: parseRpcId(init?.body), result: { ok: true, value: null } })
+    }
+    try {
+      await (await mount('/ds')).rpc.call('/api', 'goals/create', {})
+      expect(seen).toEqual([new URL('https://harness.example/ds/api/goals/create')])
+
+      const override = vi.fn<ClientTransportHooks['fetch']>(async (_input, init) => {
+        return Response.json({ type: 'server-response', rpcId: parseRpcId(init.body), result: { ok: true, value: null } })
+      })
+      ;(globalThis as Win).__DSH_TRANSPORT__ = { fetch: override }
+      await (await mount('/ds')).rpc.call('/rpc', 'goals/create', {})
+      expect(override.mock.calls[0]?.[0]).toEqual(new URL('https://harness.example/rpc/goals/create'))
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('exposes a worker-local Gateway stream through connection.rpc.open', async () => {

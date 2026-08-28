@@ -1,9 +1,9 @@
 /**
  * client-hmr, browser half: hot-reload driver for client plugin entries.
  *
- * Listens on the host's system SSE channel (`GET /plugins/events`); on a
- * `rebuilt` frame it reloads the entry's bundle and swaps the cordis
- * fiber in place. Every graph entry is a plugin bundle
+ * Listens on the host's system SSE channel (`GET <basePath>/plugins/events`);
+ * on a `rebuilt` frame it reloads the entry's bundle and
+ * swaps the cordis fiber in place. Every graph entry is a plugin bundle
  * — `immediately` rows differ only in stage-one prefetch (a boot
  * optimization), so all rostered plugin packages share these reload semantics;
  * normal packages (react family, cordis, shell, pure libs) are not entries
@@ -163,7 +163,7 @@ export function apply(ctx: Context): void {
   }
 
   ctx.effect(() => {
-    const source = new EventSource(EVENTS_ENDPOINT)
+    const source = new EventSource(`${ctx.modules.manifest.basePath}${EVENTS_ENDPOINT}`)
     source.addEventListener('message', (event: MessageEvent<string>) => {
       let value: unknown
       try {

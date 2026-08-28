@@ -156,9 +156,10 @@ export class HostConnectionService extends Service implements HostConnectionHand
   ): () => Promise<void> {
     assertChannel(channel)
     const fetchHandler = rpcFetchHandler(channel, handler)
+    const physicalChannel = owner.webServer.path(channel)
     const route: WebRoute = {
       kind: 'prefix',
-      path: channel,
+      path: physicalChannel,
       handler: async (req, res) => {
         const rejection = this.requestRejection(req)
         if (rejection !== undefined) {
@@ -166,12 +167,18 @@ export class HostConnectionService extends Service implements HostConnectionHand
           res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
           return
         }
-        await bridge(req, res, fetchHandler)
+        await bridge(req, res, {
+          fetch(request) {
+            const url = new URL(request.url)
+            url.pathname = `${channel}${url.pathname.slice(physicalChannel.length)}`
+            return fetchHandler.fetch(new Request(url, request))
+          },
+        })
       },
     }
     return owner.effect(
       () => owner.webServer.register(route),
-      `client-connection: ${channel} rpc channel`,
+      `client-connection: ${physicalChannel} rpc channel`,
     )
   }
 

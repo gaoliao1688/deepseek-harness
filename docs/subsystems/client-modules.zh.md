@@ -57,6 +57,8 @@ interface WebBootBatch {
 ```ts type-equiv
 /** The composed client entry graph the host injects as `window.__DSH_BOOT__`. */
 interface WebBootGraph {
+  /** Serving prefix shared by every browser transport; empty at the origin root. */
+  basePath: string
   /** Consistency anchor over the whole graph (content + bundle hashes). */
   rev: string
   /**

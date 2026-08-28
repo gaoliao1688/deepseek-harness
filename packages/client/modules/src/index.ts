@@ -251,14 +251,15 @@ function artifactRevision(bundle: Buffer, sourceMap: WebPluginRecord['sourceMap'
 }
 
 /** Address one ordered plugin-file list through the shared combo route. */
-function comboUrl(ids: readonly string[], rev: string, sourceMap = false): string {
+function comboUrl(basePath: string, ids: readonly string[], rev: string, sourceMap = false): string {
   const resources = ids.map(id => `${id}/client.js${sourceMap ? '.map' : ''}`).join(',')
-  return `/plugins/??${resources}&rev=${rev}`
+  return `${basePath}/plugins/??${resources}&rev=${rev}`
 }
 
 /** Measure the longer map-form URL used to partition a startup resource list. */
-function projectedComboUrlBytes(records: readonly WebPluginRecord[]): number {
+function projectedComboUrlBytes(basePath: string, records: readonly WebPluginRecord[]): number {
   return Buffer.byteLength(comboUrl(
+    basePath,
     records.map(record => record.entry.id),
     COMBO_REVISION_PLACEHOLDER,
     true,
@@ -266,12 +267,12 @@ function projectedComboUrlBytes(records: readonly WebPluginRecord[]): number {
 }
 
 /** Partition one phase in graph order without allowing a generated URL above the protocol limit. */
-function partitionComboRecords(records: readonly WebPluginRecord[]): WebPluginRecord[][] {
+function partitionComboRecords(basePath: string, records: readonly WebPluginRecord[]): WebPluginRecord[][] {
   const chunks: WebPluginRecord[][] = []
   let current: WebPluginRecord[] = []
   for (const record of records) {
     const candidate = [...current, record]
-    if (projectedComboUrlBytes(candidate) <= MAX_COMBO_URL_BYTES) {
+    if (projectedComboUrlBytes(basePath, candidate) <= MAX_COMBO_URL_BYTES) {
       current = candidate
       continue
     }
@@ -282,7 +283,7 @@ function partitionComboRecords(records: readonly WebPluginRecord[]): WebPluginRe
     }
     chunks.push(current)
     current = [record]
-    if (projectedComboUrlBytes(current) > MAX_COMBO_URL_BYTES) {
+    if (projectedComboUrlBytes(basePath, current) > MAX_COMBO_URL_BYTES) {
       throw new Error(
         `client-modules: ${record.entry.id} exceeds the ${String(MAX_COMBO_URL_BYTES)}-byte combo URL limit`,
       )
@@ -299,13 +300,13 @@ interface ComboSource {
 }
 
 /** Remove bundle-local debug directives and retain their stable generated-file name. */
-function comboSource(record: WebPluginRecord): ComboSource {
+function comboSource(basePath: string, record: WebPluginRecord): ComboSource {
   let source = record.bundle.toString('utf8')
   const sourceUrl = SOURCE_URL_TRAILER.exec(source)?.[1]
   source = source.replace(SOURCE_URL_TRAILER, '').replace(SOURCE_MAP_TRAILER, '')
   if (!source.endsWith('\n')) source += '\n'
   const fallbackSource = sourceUrl === undefined
-    ? `/plugins/${record.entry.id}/client.js`
+    ? `${basePath}/plugins/${record.entry.id}/client.js`
     : /^(?:[A-Za-z][A-Za-z\d+.-]*:|\/)/.test(sourceUrl) ? sourceUrl : `/${sourceUrl}`
   return { source, fallbackSource }
 }
@@ -348,13 +349,13 @@ function newlineCount(value: string): number {
 }
 
 /** Resolve section sources against their original per-plugin map URL before combo relocation. */
-function comboSectionMap(record: WebPluginRecord): Record<string, unknown> {
+function comboSectionMap(basePath: string, record: WebPluginRecord): Record<string, unknown> {
   const original = record.sourceMap?.parsed
   /* v8 ignore next -- callers add sections only for records with a source map. */
   if (original === undefined) throw new Error(`client-modules: source map missing for ${record.entry.id}`)
   const sourcePaths = original.sources as string[]
   const sourceRoot = typeof original.sourceRoot === 'string' ? original.sourceRoot : ''
-  const base = new URL(`/plugins/${record.entry.id}/client.js.map`, 'http://dsh.invalid')
+  const base = new URL(`${basePath}/plugins/${record.entry.id}/client.js.map`, 'http://dsh.invalid')
   const relocated = sourcePaths.map((source) => {
     const separator = sourceRoot !== '' && !sourceRoot.endsWith('/') && !source.startsWith('/') ? '/' : ''
     const resolved = new URL(`${sourceRoot}${separator}${source}`, base)
@@ -381,15 +382,15 @@ function identitySectionMap(source: string, sourceUrl: string): Record<string, u
 }
 
 /** Concatenate one or more factory registrations and compose their maps as indexed sections. */
-function buildCombo(records: readonly WebPluginRecord[], revision?: string): ComboArtifact {
+function buildCombo(basePath: string, records: readonly WebPluginRecord[], revision?: string): ComboArtifact {
   let source = ''
   const sections: { offset: { line: number; column: 0 }; map: Record<string, unknown> }[] = []
   let line = 0
   for (const record of records) {
-    const prepared = comboSource(record)
+    const prepared = comboSource(basePath, record)
     const section = record.sourceMap === undefined
       ? identitySectionMap(prepared.source, prepared.fallbackSource)
-      : comboSectionMap(record)
+      : comboSectionMap(basePath, record)
     sections.push({ offset: { line, column: 0 }, map: section })
     const bundle = `${prepared.source};\n`
     source += bundle
@@ -399,14 +400,14 @@ function buildCombo(records: readonly WebPluginRecord[], revision?: string): Com
   const sourceBytes = Buffer.from(source)
   const rev = revision ?? framedHash('combo', [sourceBytes, sourceMap])
   const entries = records.map(record => record.entry.id)
-  const url = comboUrl(entries, rev)
-  const sourceMapUrl = comboUrl(entries, rev, true)
+  const url = comboUrl(basePath, entries, rev)
+  const sourceMapUrl = comboUrl(basePath, entries, rev, true)
   return { url, rev, entries, script: comboScript(source, sourceMapUrl), sourceMap, sourceMapUrl }
 }
 
 /** Add initial-load scheduling metadata to a combo artifact. */
-function buildBatch(phase: WebBootBatchPhase, records: readonly WebPluginRecord[]): BatchArtifact {
-  const artifact = buildCombo(records)
+function buildBatch(basePath: string, phase: WebBootBatchPhase, records: readonly WebPluginRecord[]): BatchArtifact {
+  const artifact = buildCombo(basePath, records)
   return {
     ...artifact,
     descriptor: { phase, url: artifact.url, rev: artifact.rev, entries: artifact.entries },
@@ -414,10 +415,10 @@ function buildBatch(phase: WebBootBatchPhase, records: readonly WebPluginRecord[
 }
 
 /** Graph row for one bundle rev (url carries the rev as its cache-busting query). */
-function graphRow(id: string, rev: string, fields: WebBootRowFields): WebBootEntry {
+function graphRow(basePath: string, id: string, rev: string, fields: WebBootRowFields): WebBootEntry {
   return {
     id,
-    url: comboUrl([id], rev),
+    url: comboUrl(basePath, [id], rev),
     rev,
     ...(fields.inject !== undefined ? { inject: fields.inject } : {}),
     ...(fields.immediately ? { immediately: true } : {}),
@@ -583,7 +584,7 @@ export class ClientModuleRegistry extends Service {
     }
 
     ctx.effect(
-      () => ctx.webServer.register({ kind: 'prefix', path: '/plugins', handler: this.serveBundle }),
+      () => ctx.webServer.register({ kind: 'prefix', path: ctx.webServer.path('/plugins'), handler: this.serveBundle }),
       'client-modules: bundle route',
     )
     ctx.on('webserver/index-inject', (table) => {
@@ -636,7 +637,7 @@ export class ClientModuleRegistry extends Service {
     const rev = artifactRevision(bundle, sourceMap)
     record.baseline = baseline
     if (rev === record.entry.rev) return rev
-    record.entry = graphRow(id, rev, record.meta)
+    record.entry = graphRow(this.ctx.webServer.basePath, id, rev, record.meta)
     record.bundle = bundle
     if (sourceMap === undefined) delete record.sourceMap
     else record.sourceMap = sourceMap
@@ -676,6 +677,7 @@ export class ClientModuleRegistry extends Service {
   }
 
   private compose(): WebBootGraph {
+    const basePath = this.ctx.webServer.basePath
     const entries = orderByModuleGraph([...this.table.values()].map(record => record.entry))
     const bootstrap = PARSER_PRELOAD_IDS
       .map(id => this.table.get(id))
@@ -686,11 +688,11 @@ export class ClientModuleRegistry extends Service {
       .map(entry => this.table.get(entry.id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const artifacts: BatchArtifact[] = []
-    for (const records of partitionComboRecords(bootstrap)) {
-      artifacts.push(buildBatch('bootstrap', records))
+    for (const records of partitionComboRecords(basePath, bootstrap)) {
+      artifacts.push(buildBatch(basePath, 'bootstrap', records))
     }
-    for (const records of partitionComboRecords(application)) {
-      artifacts.push(buildBatch('application', records))
+    for (const records of partitionComboRecords(basePath, application)) {
+      artifacts.push(buildBatch(basePath, 'application', records))
     }
 
     const batchResponses = new Map<string, { body: Buffer; contentType: string }>()
@@ -706,7 +708,7 @@ export class ClientModuleRegistry extends Service {
     }
     const responses = new Map(batchResponses)
     for (const record of this.table.values()) {
-      const artifact = buildCombo([record], record.entry.rev)
+      const artifact = buildCombo(basePath, [record], record.entry.rev)
       responses.set(artifact.url, {
         body: artifact.script,
         contentType: 'text/javascript; charset=utf-8',
@@ -720,7 +722,7 @@ export class ClientModuleRegistry extends Service {
     this.batchResponses = batchResponses
     this.responses = responses
     const batches = artifacts.map(artifact => artifact.descriptor)
-    return { rev: shortHash(JSON.stringify({ entries, batches })), entries, batches }
+    return { basePath, rev: shortHash(JSON.stringify({ basePath, entries, batches })), entries, batches }
   }
 
   private notifyGraphChanged(): void {
@@ -960,7 +962,7 @@ export class ClientModuleRegistry extends Service {
     const snapshot = this.initialBundleSnapshot(packageName, source.meta.clientPath)
     const rev = this.allocateInitialRevision()
     this.table.set(packageName, {
-      entry: graphRow(packageName, rev, source.meta),
+      entry: graphRow(this.ctx.webServer.basePath, packageName, rev, source.meta),
       loaderName: source.loaderName,
       sourceKey: source.sourceKey,
       meta: source.meta,
@@ -1017,8 +1019,8 @@ export class ClientModuleRegistry extends Service {
       res.end(req.method === 'HEAD' ? undefined : response.body)
       return
     }
-    // Anything else under /plugins (including unadvertised combinations and
-    // /plugins/events when the HMR row is absent) is an unknown resource.
+    // Anything else under the prefixed /plugins route (including unadvertised
+    // combinations and /plugins/events when HMR is absent) is unknown.
     res.writeHead(404)
     res.end()
   }

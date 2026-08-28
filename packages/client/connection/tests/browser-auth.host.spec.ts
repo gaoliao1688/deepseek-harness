@@ -55,8 +55,9 @@ function createAuth(
   store: RecordCredentials,
   maxAgeDays = 30,
   processOwner: object = {},
+  basePath = '',
 ): Promise<BrowserAuth> {
-  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays)
+  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays, basePath)
 }
 
 function request(url: string, authority = '127.0.0.1:3080', init?: {
@@ -91,6 +92,17 @@ afterEach(() => {
 })
 
 describe('BrowserAuth', () => {
+  it('exchanges and redirects at the configured serving root', async () => {
+    const auth = await createAuth(new RecordCredentials(), 30, {}, '/ds')
+    const launch = auth.authenticatedUrl('http://127.0.0.1:3080/ds/')
+    expect(new URL(launch).pathname).toBe('/ds/')
+    const target = new URL(launch)
+    const res = response()
+    expect(auth.authorizeIndex(request(`${target.pathname}${target.search}`), res.value)).toBe(false)
+    expect(res.state).toMatchObject({ status: 303, headers: { location: '/ds/' } })
+    expect(res.state.headers?.['set-cookie']).toContain('Path=/ds/')
+  })
+
   it('mints one process token and a persistent authority-bound cookie', async () => {
     const store = new RecordCredentials()
     const processOwner = {}

@@ -22,6 +22,9 @@
       "path": "../../client/connection/tsconfig.client.json"
     },
     {
+      "path": "../../client/modules"
+    },
+    {
       "path": "../../typert/protocol"
     },
     {

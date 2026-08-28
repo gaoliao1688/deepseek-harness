@@ -3,6 +3,7 @@
  * the shared API client, and lets API Gateway own the connection loop.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-modules/client'
 import {
   ConnectionController,
   type ConnectionConfig,
@@ -62,7 +63,7 @@ export interface ConnectionGenerationState {
 }
 
 /** Required services (none — this is the wire root). */
-export const inject: string[] = []
+export const inject = ['modules']
 
 /**
  * Carrier override installed on the page global before plugin boot. The served
@@ -145,7 +146,11 @@ export function apply(ctx: Context): void {
   const fixture = pageLocation !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureRpc = fixture ? createFixtureConnectionRpc() : undefined
   const transport = (globalThis as ClientTransportGlobal).__DSH_TRANSPORT__
-  const rpc = fixtureRpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream)
+  const rpc = fixtureRpc ?? createWebConnectionRpc(
+    transport?.fetch,
+    transport?.openStream,
+    transport === undefined ? ctx.modules.manifest.basePath : '',
+  )
   let generationSource: ConnectionGenerationSource | undefined
   let owner: ConnectionOwner | undefined
   let generationId = 0

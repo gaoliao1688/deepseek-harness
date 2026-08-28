@@ -134,6 +134,7 @@ function bootGraph(plugins: readonly AssembledPlugin[]): WebBootGraph {
     .map(plugin => plugin.id)
     .filter(id => !BOOTSTRAP_IDS.includes(id as typeof BOOTSTRAP_IDS[number]))
   return {
+    basePath: '',
     rev: 'fx',
     entries: plugins.map(({ bundlePath: _bundlePath, ...plugin }) => plugin),
     batches: [

@@ -293,8 +293,8 @@ describe('Typert Remote streams', () => {
   })
 
   it('uses the configured WebSocket heartbeat interval', { timeout: 1_000 }, async () => {
-    const { ctx } = await setup(true, { websocketHeartbeatIntervalMs: 20 })
-    const socket = new WebSocket(`ws://127.0.0.1:${String(ctx.webServer.port)}/api/remote.mux`, {
+    const { ctx } = await setup(true, { websocketHeartbeatIntervalMs: 20 }, '/ds')
+    const socket = new WebSocket(`ws://127.0.0.1:${String(ctx.webServer.port)}/ds/api/remote.mux`, {
       headers: { cookie: browserCookie(ctx) },
     })
     const ping = once(socket, 'ping')
@@ -992,11 +992,12 @@ describe('Typert Remote streams', () => {
 async function setup(
   transport: boolean,
   gatewayConfig: GatewayConfig = {},
+  basePath = '',
 ): Promise<{ readonly ctx: Context; readonly service: FeedService }> {
   const ctx = new Context()
   roots.push(ctx)
   if (transport) {
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0, basePath })
     provideBrowserCredentials(ctx)
   }
   await ctx.plugin(TypertRegistry)

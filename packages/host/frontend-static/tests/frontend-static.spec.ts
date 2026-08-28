@@ -30,7 +30,7 @@ afterEach(async () => {
 })
 
 /** Write a dist fixture and the authenticated Web rows, then boot them through the real Loader. */
-async function loadComposition(): Promise<Context> {
+async function loadComposition(basePath = '', staticBasePath = basePath): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-frontend-static-'))
   const dist = join(root, 'dist')
   await mkdir(dist)
@@ -50,11 +50,13 @@ async function loadComposition(): Promise<Context> {
     '  config:',
     "    host: '127.0.0.1'",
     '    port: 0',
+    ...(basePath === '' ? [] : [`    basePath: '${basePath}'`]),
     "- name: '@deepseek-ai/dsh-client-connection'",
     '- id: frontend',
     "  name: '@deepseek-ai/dsh-host-frontend-static'",
     '  config:',
     `    distIndex: '${distIndex}'`,
+    ...(staticBasePath === '' ? [] : [`    basePath: '${staticBasePath}'`]),
     '',
   ].join('\n'))
 
@@ -84,7 +86,11 @@ async function loadComposition(): Promise<Context> {
 }
 
 /** GET (by default) one path against the running server; returns status, content-type, and a body prefix. */
-async function request(port: number, path: string, init?: RequestInit): Promise<{ status: number; type: string | null; body: string }> {
+async function request(
+  port: number,
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; type: string | null; body: string; location: string | null }> {
   const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, init)
   return {
     status: response.status,
@@ -92,6 +98,24 @@ async function request(port: number, path: string, init?: RequestInit): Promise<
     // Window wide enough to keep index body markers visible behind the
     // served prelude (base anchor + injection rows + boot-readiness tail).
     body: (await response.text()).slice(0, 200),
+    location: response.headers.get('location'),
+  }
+}
+
+/** Exchange the launch token at the configured application root and return a cookie-bearing request wrapper. */
+async function authenticate(loaded: Context, basePath = ''): Promise<(init?: RequestInit) => RequestInit> {
+  const port = loaded.webServer.port
+  const launchUrl = loaded.connection.authenticatedUrl(`http://127.0.0.1:${String(port)}${basePath}/`)
+  const exchange = await fetch(launchUrl, { redirect: 'manual' })
+  expect(exchange.status).toBe(303)
+  expect(exchange.headers.get('location')).toBe(`${basePath}/`)
+  const setCookie = exchange.headers.get('set-cookie')
+  if (setCookie === null) throw new Error('authenticated frontend did not set a cookie')
+  const cookie = setCookie.split(';', 1)[0]!
+  return (init?: RequestInit): RequestInit => {
+    const headers = new Headers(init?.headers)
+    headers.set('cookie', cookie)
+    return { ...init, headers }
   }
 }
 
@@ -104,18 +128,7 @@ describe('real Loader composition', () => {
     expect(unloaded).toEqual([])
     const server = loaded.webServer
     const port = server.port
-    const launchUrl = loaded.connection.authenticatedUrl(`http://127.0.0.1:${String(port)}`)
-    const exchange = await fetch(launchUrl, { redirect: 'manual' })
-    expect(exchange.status).toBe(303)
-    expect(exchange.headers.get('location')).toBe('/')
-    const setCookie = exchange.headers.get('set-cookie')
-    if (setCookie === null) throw new Error('authenticated frontend did not set a cookie')
-    const cookie = setCookie.split(';', 1)[0]!
-    const authenticated = (init?: RequestInit): RequestInit => {
-      const headers = new Headers(init?.headers)
-      headers.set('cookie', cookie)
-      return { ...init, headers }
-    }
+    const authenticated = await authenticate(loaded)
 
     expect(await request(port, '/')).toMatchObject({
       status: 401,
@@ -134,6 +147,7 @@ describe('real Loader composition', () => {
       status: 200,
       type: 'text/javascript; charset=utf-8',
       body: '',
+      location: null,
     })
     await writeFile(join(root!, 'dist', 'app.js'), 'export const rebuilt = true')
     expect(await request(port, '/app.js')).toMatchObject({ status: 200, body: 'export const rebuilt = true' })
@@ -154,6 +168,7 @@ describe('real Loader composition', () => {
       status: 200,
       type: 'text/html; charset=utf-8',
       body: '',
+      location: null,
     })
     untap()
     expect((await request(port, '/', authenticated())).body).not.toContain('__T__')
@@ -164,7 +179,7 @@ describe('real Loader composition', () => {
     for (const path of ['/', '/index.html']) {
       const get = await request(port, path, authenticated())
       const head = await request(port, path, authenticated({ method: 'HEAD' }))
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
 
@@ -182,13 +197,14 @@ describe('real Loader composition', () => {
     for (const path of [...ordinaryMisses, ...assetMisses]) {
       const get = await request(port, path)
       const head = await request(port, path, { method: 'HEAD' })
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toEqual({ status: 404, type: null, body: '', location: null })
       expect(head).toEqual(get)
     }
     expect(await request(port, '/api/no/such/route', authenticated())).toEqual({
       status: 404,
       type: 'text/plain;charset=UTF-8',
       body: 'not found',
+      location: null,
     })
 
     // Traversal outside the dist root is 403, non-GET/HEAD is 405, and a
@@ -204,5 +220,72 @@ describe('real Loader composition', () => {
     await frontendEntry!.fiber?.dispose()
     expect((await request(port, '/no/such/route')).status).toBe(404)
     expect(() => server.registerFallback(() => {})).not.toThrow()
+  })
+
+  it('scopes authenticated index responses and public assets to the configured base path', {
+    timeout: 60_000,
+  }, async () => {
+    const loaded = await loadComposition('/ds')
+    const server = loaded.webServer
+    const port = server.port
+
+    expect(await request(port, '/ds', { redirect: 'manual' })).toMatchObject({
+      status: 308,
+      location: '/ds/',
+    })
+    expect(await request(port, '/ds?x=1', { redirect: 'manual' })).toEqual({
+      status: 308,
+      type: null,
+      body: '',
+      location: '/ds/?x=1',
+    })
+    expect(await request(port, '/ds/')).toMatchObject({
+      status: 401,
+      body: 'dsh web authentication required; reopen the URL printed by dsh web.\n',
+    })
+
+    const authenticated = await authenticate(loaded, '/ds')
+    const untap = server.tapIndex(html => html.replace('<head>', '<head><script>window.__T__=1</script>'))
+    for (const path of ['/ds/', '/ds/index.html', '/ds/?fixture']) {
+      const got = await request(port, path, authenticated())
+      expect(got).toMatchObject({ status: 200, type: 'text/html; charset=utf-8' })
+      expect(got.body).toContain('<base href="/ds/">')
+      expect(got.body).toContain('__T__')
+      expect(got.body).toContain('shell')
+    }
+    expect(await request(port, '/ds/app.js')).toMatchObject({
+      status: 200,
+      type: 'text/javascript; charset=utf-8',
+      body: 'export {}',
+    })
+    expect(await request(port, '/ds/app.js', { method: 'HEAD' })).toEqual({
+      status: 200,
+      type: 'text/javascript; charset=utf-8',
+      body: '',
+      location: null,
+    })
+    expect(await request(port, '/ds/api/no/such/route', authenticated())).toMatchObject({
+      status: 404,
+      body: 'not found',
+    })
+    expect((await request(port, '/ds/..%2fsecret')).status).toBe(403)
+    expect((await request(port, '/')).status).toBe(404)
+    expect((await request(port, '/api')).status).toBe(404)
+    expect((await request(port, '/ds-other')).status).toBe(404)
+    expect((await request(port, '/ds/app.js', { method: 'POST' })).status).toBe(405)
+    untap()
+
+    const frontendEntry = [...loaded.loader.entries()].find(e => e.options.id === 'frontend')
+    expect(frontendEntry).toBeDefined()
+    await frontendEntry!.fiber?.dispose()
+    expect((await request(port, '/ds/app.js')).status).toBe(404)
+    const releaseExact = server.register({ kind: 'exact', path: '/ds', handler: () => {} })
+    const releasePrefix = server.register({ kind: 'prefix', path: '/ds', handler: () => {} })
+    releaseExact()
+    releasePrefix()
+  })
+
+  it('rejects a static base path that differs from the webserver base path', { timeout: 60_000 }, async () => {
+    await expect(loadComposition('/ds', '/other')).rejects.toThrow(/frontend-static: basePath/)
   })
 })
