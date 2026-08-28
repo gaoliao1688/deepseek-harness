@@ -234,7 +234,7 @@ describe('connection client apply', () => {
 
   it('leaves an explicit transport override in full control of its carrier URLs', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '', origin: 'https://localhost' }
-    const fetch = vi.fn(async (input: URL, init: RequestInit) => {
+    const fetch = vi.fn(async (_input: URL, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { rpcId: string }
       return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value: null } })
     })

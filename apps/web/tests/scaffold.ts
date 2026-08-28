@@ -193,6 +193,8 @@ export interface WebScaffold {
 
 /** Options for {@link launchWebScaffold}. */
 export interface LaunchOptions {
+  /** App command-line serving prefix passed through the shipped Web startup row. */
+  basePath?: string
   /**
    * Optional product overlay applied after the shipped Web surface and before
    * the scaffold's hermetic test patches, matching the launcher's `--patch`
@@ -397,8 +399,10 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     ? []
     : loadOverlayPatches('web e2e scaffold', options.extraOverlayPath)
   const composedRows = composeEntries([basePatches, surfacePatches, extraOverlayPatches])
+  const webServerConfig = composedRows.find(row => row.id === 'webserver')?.config as Record<string, unknown> | undefined
   const webRuntimeConfig = composedRows.find(row => row.id === 'web-runtime')?.config as {
     surfaceContext?: boolean
+    [key: string]: unknown
   } | undefined
   const surfaceContext = webRuntimeConfig?.surfaceContext !== false
   const patches: PatchOptions[] = [
@@ -465,14 +469,17 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       },
     {
       id: 'webserver',
-      config: { host: '127.0.0.1', port: 0 },
+      config: { ...webServerConfig, host: '127.0.0.1', port: 0 },
     },
     // The bundle's web-runtime row resolves the same built dist under test
     // (apps/web IS @deepseek-ai/dsh-web-frontend); native browser opening and the
     // URL line are disabled because this scaffold owns its Playwright browser.
     // Preserve the composed surface-context choice because a patch replaces
     // the row's complete config.
-    { id: 'web-runtime', config: { openBrowser: false, printUrl: false, surfaceContext } },
+    {
+      id: 'web-runtime',
+      config: { ...webRuntimeConfig, openBrowser: false, printUrl: false, surfaceContext },
+    },
     ...options.remoteAuthority === undefined
       ? []
       : [{ id: 'connection', config: { trustedHosts: [options.remoteAuthority] } }],
@@ -537,12 +544,12 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     ctx.provide('dshHomePath', dshHomePath)
     // A host with no command line still provides one: the web bundle's startup
     // row releases the rows waiting on it, and with no arguments each starts on
-    // the values this scaffold composed above. An exit request can only come
-    // from a rejected argument, which a fixed empty list has none of.
+    // the values this scaffold composed above. Every optional scaffold flag is
+    // constructed from a validated test option, so an exit request is a defect.
     provideCmdline(ctx, {
-      args: [],
+      args: options.basePath === undefined ? [] : ['--base-path', options.basePath],
       exit: (code) => {
-        throw new Error(`web e2e scaffold: the web app requested exit ${String(code)} with no arguments to reject`)
+        throw new Error(`web e2e scaffold: the web app requested exit ${String(code)} for valid scaffold arguments`)
       },
     })
     await ctx.plugin(Loader)

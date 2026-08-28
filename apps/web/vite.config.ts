@@ -108,6 +108,7 @@ function npmPackageOf(id: string): string | undefined {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [rejectStandaloneServe(), clientDocumentTitle(), react()],
   build: {
     sourcemap: true,
