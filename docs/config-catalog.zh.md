@@ -848,14 +848,16 @@ export interface Config {
 需要：`webServer`
 
 ```ts config-catalog
-/** Plugin config: the dist anchor. */
+/** Plugin config: the dist anchor and serving path. */
 export interface Config {
   /** Absolute path of index.html inside the dist root. */
   distIndex: string
+  /** URL path prefix shared with the webserver. */
+  basePath: string
 }
 ```
 
-来源：[`packages/host/frontend-static/src/index.ts:28`](../packages/host/frontend-static/src/index.ts)
+来源：[`packages/host/frontend-static/src/index.ts:29`](../packages/host/frontend-static/src/index.ts)
 
 <a id="deepseek-aidsh-host-webserver"></a>
 
@@ -868,6 +870,8 @@ export interface Config {
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
+  /** Explicit URL path prefix under which the composed service is served. */
+  basePath: string
 }
 ```
 
@@ -3070,6 +3074,8 @@ export interface WebRuntimeConfig {
 ```ts config-catalog
 /** Plugin config: composed deployment settings plus per-invocation command-line values. */
 export interface Config {
+  /** URL path prefix under which the composed Web application is served. */
+  basePath: string
   /** Permit default-browser handoff after the Loader tree settles; an SSH launch suppresses it. */
   openBrowser: boolean
   /** Print the URL line on activation; a non-interactive layer can turn it off. */

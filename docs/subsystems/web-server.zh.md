@@ -35,6 +35,8 @@ interface Config {
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
+  /** Explicit URL path prefix under which the composed service is served. */
+  basePath: string
 }
 ```
 
@@ -61,6 +63,14 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 The browser HTTP carrier service. Activation listens immediately. Route registration order does not affect requests because configured named routes must be distinct, and the fallback handler answers anything not yet claimed during startup with 404 until its owner registers. A listen failure rejects initialization, and the boot process reports the failed fiber.
 
 ```ts cordis-catalog
+/**
+ * Prefix an application-absolute pathname with the configured serving path.
+ * @param pathname - Application pathname beginning with `/`.
+ * @returns The pathname rooted at {@link basePath}.
+ * @throws When `pathname` is not application-absolute.
+ */
+path(pathname: string): string
+
 /**
  * Register a named route. Duplicate (kind, path) throws — route patterns are
  * a composition-level contract, so a collision is a misconfiguration.
